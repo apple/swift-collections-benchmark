@@ -71,4 +71,21 @@ final class TaskMeasurementTests: XCTestCase {
     let (nested, _) = runCount(nested: true, iterations: 5, minDuration: .zero)
     XCTAssertEqual(direct, nested)
   }
+
+  func testNestedMeasurementIsNotQuantizedToClockResolution() {
+    // A nested measurement of a trivial closure used to report at least one
+    // full clock tick (~42ns on Apple silicon) due to quantization, plus the
+    // overhead of reading the clock. Batch averaging and overhead
+    // compensation should bring it close to zero. (The bound is deliberately
+    // loose to keep this test robust on noisy machines.)
+    var options = Benchmark.Options()
+    options.minimumDuration = .seconds(0.05)
+    let task = Task<Int>("empty") { input in
+      return { timer in timer.measure { blackHole(input) } }
+    }
+    let result = task.measure(size: Size(1), input: 1, options: options)
+    XCTAssertNotNil(result)
+    XCTAssertGreaterThan(result!, .zero)
+    XCTAssertLessThan(result!, Time.seconds(10e-9))
+  }
 }
