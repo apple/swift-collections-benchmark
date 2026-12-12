@@ -54,7 +54,8 @@ final class SpeedupTextChartTests: XCTestCase {
 
   func testDegenerateInputs() {
     XCTAssertEqual(
-      _SpeedupTextChart(points: []).render(charset: .unicode, colors: false),
+      _SpeedupTextChart(points: [] as [_SpeedupTextChart.Point])
+        .render(charset: .unicode, colors: false),
       "(no data)\n")
     // A single point, and points with no change at all, must still render.
     for c in [chart([64: 2]), chart([1: 1, 2: 1, 4: 1])] {
@@ -90,5 +91,69 @@ final class SpeedupTextChartTests: XCTestCase {
     XCTAssertEqual(_SpeedupTextChart.factorLabel(200, charset: .ascii), "200x")
     XCTAssertEqual(_SpeedupTextChart.factorLabel(20_000, charset: .unicode), "20k×")
     XCTAssertEqual(_SpeedupTextChart.factorLabel(5_000_000, charset: .unicode), "5M×")
+  }
+
+  func chart(_ points: [(size: Int, speedup: Double, isSignificant: Bool)]) -> _SpeedupTextChart {
+    _SpeedupTextChart(points: points.map {
+      _SpeedupTextChart.Point(
+        size: Size($0.size), speedup: $0.speedup, isSignificant: $0.isSignificant)
+    })
+  }
+
+  func lines(_ text: String) -> [Substring] {
+    Array(text.split(separator: "\n", omittingEmptySubsequences: false).dropLast())
+  }
+
+  func testSignificanceMarkers() {
+    let c = chart([
+      (1, 0.5, true), (16, 1.02, false), (256, 4, true), (4096, 0.9, false),
+    ])
+    let lines = lines(c.render(charset: .unicode, colors: false))
+    // Plot rows, the marker row, the horizontal axis, its labels, and the
+    // legend.
+    XCTAssertEqual(lines.count, c.height + 4)
+    let markers = lines[c.height]
+    // Only significant changes get markers, in the right direction & order.
+    XCTAssertEqual(markers.filter { $0 == "▼" }.count, 1, String(markers))
+    XCTAssertEqual(markers.filter { $0 == "▲" }.count, 1, String(markers))
+    XCTAssertLessThan(markers.firstIndex(of: "▼")!, markers.firstIndex(of: "▲")!)
+    XCTAssertTrue(lines[c.height + 1].contains("└"))
+    XCTAssertTrue(lines.last!.contains("▲/▼"))
+    XCTAssertFalse(lines.last!.contains("dimmed"))
+  }
+
+  func testSignificanceMarkersASCII() {
+    let c = chart([(1, 0.5, true), (256, 4, true)])
+    let text = c.render(charset: .ascii, colors: false)
+    XCTAssertTrue(text.unicodeScalars.allSatisfy { $0.isASCII }, text)
+    let markers = lines(text)[c.height]
+    XCTAssertTrue(markers.contains("v"), text)
+    XCTAssertTrue(markers.contains("^"), text)
+  }
+
+  func testNoSignificantChanges() {
+    let c = chart([(1, 0.9, false), (16, 1.05, false), (256, 1.1, false)])
+    let text = c.render(charset: .unicode, colors: false)
+    let markers = lines(text)[c.height]
+    XCTAssertTrue(markers.contains("(no size changed beyond the noise)"), text)
+    XCTAssertFalse(markers.contains("▲") || markers.contains("▼"), text)
+  }
+
+  func testInsignificantChangesAreDimmed() {
+    let noise = chart([(1, 0.5, false), (16, 1, false), (256, 4, false)])
+    let colored = noise.render(charset: .unicode, colors: true)
+    XCTAssertTrue(colored.contains("\u{1B}[2m"))   // dimmed
+    XCTAssertFalse(colored.contains("\u{1B}[32m")) // not green
+    XCTAssertFalse(colored.contains("\u{1B}[31m")) // not red
+    XCTAssertTrue(colored.contains("dimmed: within noise"))
+
+    let mixed = chart([(1, 0.5, true), (16, 1, false), (256, 4, true)])
+    let text = mixed.render(charset: .unicode, colors: true)
+    XCTAssertTrue(text.contains("\u{1B}[32m"))
+    XCTAssertTrue(text.contains("\u{1B}[31m"))
+    // Colors don't change the layout (apart from the legend).
+    XCTAssertEqual(
+      stripEscapes(text).replacingOccurrences(of: "; dimmed: within noise", with: ""),
+      mixed.render(charset: .unicode, colors: false))
   }
 }

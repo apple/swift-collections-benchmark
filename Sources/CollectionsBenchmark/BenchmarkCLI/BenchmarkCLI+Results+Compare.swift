@@ -367,7 +367,10 @@ extension _BenchmarkCLI.Results {
           if chart {
             let points = Score.comparisons(
               item.first, item.second, sizeCutoff: sizeCutoff
-            ).map { (size: $0.size, speedup: $0.speedup) }
+            ).map {
+              _SpeedupTextChart.Point(
+                size: $0.size, speedup: $0.speedup, isSignificant: $0.isSignificant)
+            }
             print("  Speedup at each size (above 1\(charset.times) means faster):")
             print(
               _SpeedupTextChart(
