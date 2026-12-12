@@ -1,6 +1,7 @@
 import Collections
 
 extension Sequence {
+  @inlinable
   public func kalimbaOrdered() -> [Element] {
     var kalimba: [Element] = []
     kalimba.reserveCapacity(underestimatedCount)
@@ -16,6 +17,7 @@ extension Sequence {
     return kalimba
   }
 
+  @inlinable
   public func kalimbaOrdered2() -> Deque<Element> {
     var kalimba: Deque<Element> = []
     kalimba.reserveCapacity(underestimatedCount)
