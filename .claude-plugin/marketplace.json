@@ -1,0 +1,17 @@
+{
+  "name": "swift-collections-benchmark",
+  "owner": {
+    "name": "Swift Collections Benchmark maintainers",
+    "url": "https://github.com/apple/swift-collections-benchmark"
+  },
+  "metadata": {
+    "description": "Coding assistant plugins for the swift-collections-benchmark package."
+  },
+  "plugins": [
+    {
+      "name": "swift-collections-benchmark",
+      "source": "./Claude/swift-collections-benchmark",
+      "description": "Measure and verify performance changes in Swift code using the CollectionsBenchmark package: write benchmarks, run before/after comparisons, and interpret the results rigorously."
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "swift-collections-benchmark",
+  "version": "0.1.0",
+  "description": "Measure and verify performance changes in Swift code using the CollectionsBenchmark package: write benchmarks, run before/after comparisons, and interpret the results rigorously.",
+  "author": {
+    "name": "Swift Collections Benchmark maintainers",
+    "url": "https://github.com/apple/swift-collections-benchmark"
+  },
+  "homepage": "https://github.com/apple/swift-collections-benchmark",
+  "repository": "https://github.com/apple/swift-collections-benchmark",
+  "license": "Apache-2.0",
+  "keywords": ["swift", "benchmark", "performance", "collections"]
+}
