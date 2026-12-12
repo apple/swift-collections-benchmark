@@ -113,6 +113,19 @@ let package = Package(
 )
 ```
 
+## Using this package with coding assistants
+
+This repository includes a [Claude Code] plugin that teaches coding assistants how to use this package to verify performance changes: writing benchmark tasks, running interleaved before/after measurements against a baseline git revision, checking the noise floor, and interpreting the output of `results compare`. To install it, run these commands in Claude Code:
+
+```
+/plugin marketplace add apple/swift-collections-benchmark
+/plugin install swift-collections-benchmark@swift-collections-benchmark
+```
+
+Then ask the assistant something like "Did my change make `MyList.append` faster?"
+
+[Claude Code]: https://code.claude.com
+
 ## Contributing to this package
 
 ### Asking questions
