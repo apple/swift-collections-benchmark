@@ -120,10 +120,10 @@ internal struct _TextTable {
 
 extension TableFormat {
   /// Format a time value for a table cell in this format.
-  internal func cell(_ time: Time?) -> String {
+  internal func cell(_ time: Time?, charset: TextCharset = .unicode) -> String {
     guard let time else { return "" }
     switch self {
-    case .text: return time.description
+    case .text: return charset.text(time)
     case .csv: return "\(time.seconds)"
     }
   }

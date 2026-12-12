@@ -110,6 +110,31 @@ extension _BenchmarkCLI.Results {
       """)
     var color: ColorMode = .auto
 
+    @Flag(
+      inversion: .prefixedNo,
+      help: """
+        Print a text chart of the speedup at each size for each task that \
+        passes the chart cutoff. (default: on; never printed in 'csv' format)
+        """)
+    var textCharts = true
+
+    @Option(help: """
+      Width of text charts in characters, including axis labels \
+      (default: 76, at least 20)
+      """)
+    var textChartWidth: Int = 76
+
+    @Option(help: "Height of the plot area of text charts in lines (default: 12, at least 3)")
+    var textChartHeight: Int = 12
+
+    @Option(help: """
+      Characters to use in text output (unicode|ascii, default: unicode). \
+      In 'ascii' mode, factors are printed like '2x' instead of '2×', \
+      microseconds as 'us' instead of 'µs', and text charts only use ASCII \
+      characters. (Task names are printed as is.)
+      """)
+    var charset: TextCharset = .unicode
+
     func run() throws {
       let first = try BenchmarkResults.load(from: self.first)
       let second = try BenchmarkResults.load(from: self.second)
@@ -119,6 +144,12 @@ extension _BenchmarkCLI.Results {
       }
       if chartLabels[0] == chartLabels[1] {
         throw Benchmark.Error("--chart-labels requires two different values")
+      }
+      if textChartWidth < 20 {
+        throw Benchmark.Error("--text-chart-width must be at least 20")
+      }
+      if textChartHeight < 3 {
+        throw Benchmark.Error("--text-chart-height must be at least 3")
       }
 
       // Get list of all known tasks.
@@ -236,14 +267,14 @@ extension _BenchmarkCLI.Results {
           style: .flat)
         for (title, score, graphics) in images {
           try doc.item(
-            title: "\(title): \(score.typesetDescription)",
+            title: "\(title): \(score.typesetDescription())",
             graphics: graphics,
             collapsed: false)
         }
         for (score, a, _) in common.dropFirst(images.count) {
           guard score.score > listCutoff else { break }
           try doc.item(
-            title: "\(a.taskID.title): \(score.typesetDescription)",
+            title: "\(a.taskID.title): \(score.typesetDescription())",
             graphics: nil,
             collapsed: false)
         }
@@ -295,9 +326,9 @@ extension _BenchmarkCLI.Results {
           let charted = charting && s.score > chartCutoff && i < (maxCharts ?? Int.max)
           anyCharted = anyCharted || charted
           table.append([
-            s.overallDescription,
-            s.fasterDescription,
-            s.slowerDescription,
+            s.overallDescription(charset),
+            s.fasterDescription(charset),
+            s.slowerDescription(charset),
             item.first.taskID.title + (charted ? " (*)" : ""),
           ], style: Self.style(forSpeedup: s.overall))
         }
@@ -306,10 +337,27 @@ extension _BenchmarkCLI.Results {
         if anyCharted {
           print("(*) Included in the generated charts.")
         }
-        if perSize {
-          for item in listed {
-            print()
-            print("\(item.first.taskID.title): \(item.score.typesetDescription)")
+        // Print a section for each task with a text chart and/or a per-size
+        // breakdown. Text charts follow the same cutoffs as graphical charts.
+        for (i, item) in listed.enumerated() {
+          let chart = textCharts
+            && item.score.score > chartCutoff
+            && i < (maxCharts ?? Int.max)
+          guard chart || perSize else { continue }
+          print()
+          print("\(item.first.taskID.title): \(item.score.typesetDescription(charset))")
+          if chart {
+            let points = Score.comparableMinimums(item.first, item.second)
+              .map { (size: $0.size, speedup: $0.before.seconds / $0.after.seconds) }
+            print("  Speedup at each size (above 1\(charset.times) means faster):")
+            print(
+              _SpeedupTextChart(
+                points: points, width: textChartWidth, height: textChartHeight)
+                .render(charset: charset, colors: colors, indent: "  "),
+              terminator: "")
+          }
+          if perSize {
+            if chart { print() }
             print(
               perSizeTable(item, format: .text)
                 .render(.text, indent: "  ", colors: colors),
@@ -379,9 +427,9 @@ extension _BenchmarkCLI.Results {
         case .text:
           table.append([
             "\(size.rawValue)",
-            format.cell(before),
-            format.cell(after),
-            Self.changeDescription(forSpeedup: speedup),
+            format.cell(before, charset: charset),
+            format.cell(after, charset: charset),
+            Self.changeDescription(forSpeedup: speedup, charset),
           ], style: Self.style(forSpeedup: speedup))
         case .csv:
           table.append([
@@ -486,39 +534,39 @@ extension _BenchmarkCLI.Results.Compare {
 
     /// A human-readable description of the overall change, such as
     /// "2.50× faster" or "1.25× slower".
-    var overallDescription: String {
-      _BenchmarkCLI.Results.Compare.changeDescription(forSpeedup: overall)
+    func overallDescription(_ charset: TextCharset = .unicode) -> String {
+      _BenchmarkCLI.Results.Compare.changeDescription(forSpeedup: overall, charset)
     }
 
     /// For example, "44 of 67, up to 211×", or "none".
-    var fasterDescription: String {
+    func fasterDescription(_ charset: TextCharset = .unicode) -> String {
       guard let maxSpeedup else { return "none" }
-      return "\(fasterCount) of \(sizeCount), up to \(Self.factor(maxSpeedup))"
+      return "\(fasterCount) of \(sizeCount), up to \(Self.factor(maxSpeedup, charset))"
     }
 
     /// For example, "23 of 67, up to 1.41×", or "none".
-    var slowerDescription: String {
+    func slowerDescription(_ charset: TextCharset = .unicode) -> String {
       guard let maxSlowdown else { return "none" }
-      return "\(slowerCount) of \(sizeCount), up to \(Self.factor(maxSlowdown))"
+      return "\(slowerCount) of \(sizeCount), up to \(Self.factor(maxSlowdown, charset))"
     }
 
-    /// A one-line summary, used as chart titles in generated documents.
-    var typesetDescription: String {
+    /// A one-line summary, used as section headings in text output and as
+    /// chart titles in generated documents.
+    func typesetDescription(_ charset: TextCharset = .unicode) -> String {
       let faster = maxSpeedup.map {
-        "faster at \(fasterCount) of \(sizeCount) sizes (up to \(Self.factor($0)))"
+        "faster at \(fasterCount) of \(sizeCount) sizes (up to \(Self.factor($0, charset)))"
       } ?? "not faster at any size"
       let slower = maxSlowdown.map {
-        "slower at \(slowerCount) of \(sizeCount) sizes (up to \(Self.factor($0)))"
+        "slower at \(slowerCount) of \(sizeCount) sizes (up to \(Self.factor($0, charset)))"
       } ?? "not slower at any size"
-      return "\(overallDescription) overall; \(faster), \(slower)"
+      return "\(overallDescription(charset)) overall; \(faster), \(slower)"
     }
 
     /// Format a ratio (≥ 1) with three significant digits, e.g. "1.25×",
     /// "12.5×", "125×".
-    static func factor(_ value: Double) -> String {
-      if value < 10 { return String(format: "%.2f×", value) }
-      if value < 100 { return String(format: "%.1f×", value) }
-      return String(format: "%.0f×", value)
+    static func factor(_ value: Double, _ charset: TextCharset = .unicode) -> String {
+      let digits = value < 10 ? 2 : value < 100 ? 1 : 0
+      return String(format: "%.\(digits)f", value) + charset.times
     }
   }
 
@@ -532,9 +580,12 @@ extension _BenchmarkCLI.Results.Compare {
   }
 
   /// For example, "2.50× faster", "1.25× slower", or "same".
-  static func changeDescription(forSpeedup speedup: Double) -> String {
-    if speedup > 1 { return "\(Score.factor(speedup)) faster" }
-    if speedup < 1 { return "\(Score.factor(1 / speedup)) slower" }
+  static func changeDescription(
+    forSpeedup speedup: Double,
+    _ charset: TextCharset = .unicode
+  ) -> String {
+    if speedup > 1 { return "\(Score.factor(speedup, charset)) faster" }
+    if speedup < 1 { return "\(Score.factor(1 / speedup, charset)) slower" }
     return "same"
   }
 }

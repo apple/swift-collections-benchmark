@@ -101,7 +101,11 @@ internal struct _Document {
     _isDirty = false
   }
 
-  mutating func run(benchmark: Benchmark, options: Benchmark.Options) throws {
+  mutating func run(
+    benchmark: Benchmark,
+    options: Benchmark.Options,
+    charset: TextCharset = .unicode
+  ) throws {
     let tasks = try options.resolveTasks(from: benchmark)
     let sizes = try options.resolveSizes()
 
@@ -111,7 +115,7 @@ internal struct _Document {
       _applyMode(sizes: sizes, options: options)
       _registerLinks(benchmark: benchmark, options: options)
       _ = _prepareSchedulingForMeasurements()
-      try _collectData(benchmark: benchmark, options: options)
+      try _collectData(benchmark: benchmark, options: options, charset: charset)
       return
     }
 
@@ -171,10 +175,10 @@ internal struct _Document {
     if isolate {
       try _CycleProcesses.run(cycles: options.cycles, firstMode: mode)
     } else {
-      try _collectData(benchmark: benchmark, options: options)
+      try _collectData(benchmark: benchmark, options: options, charset: charset)
     }
     // FIXME: Report memory usage stats, user/sys/wallclock time
-    print("Finished in \(Tick.now.elapsedTime(since: start))")
+    print("Finished in \(charset.text(Tick.now.elapsedTime(since: start)))")
   }
 
   /// Discard existing data as requested by `mode`.
@@ -202,7 +206,8 @@ internal struct _Document {
   /// each cycle, and saving results as we go.
   mutating func _collectData(
     benchmark: Benchmark,
-    options: Benchmark.Options
+    options: Benchmark.Options,
+    charset: TextCharset
   ) throws {
     var needDot = false
     try benchmark.run(options: options) { event in
@@ -211,7 +216,7 @@ internal struct _Document {
         print("  ", terminator: "")
       case let .stopCycle(tasks: _, sizes: _, time: time):
         needDot = false
-        print(" -- \(time)")
+        print(" -- \(charset.text(time))")
         try save()
       case let .startSize(tasks: _, size: size):
         if size.rawValue & (size.rawValue - 1) == 0 { // Power of two

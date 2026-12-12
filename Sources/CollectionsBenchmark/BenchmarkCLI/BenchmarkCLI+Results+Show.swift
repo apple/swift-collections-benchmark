@@ -53,6 +53,13 @@ extension _BenchmarkCLI.Results {
     @Option(help: "Output format (text|csv, default: text)")
     internal var tableFormat: TableFormat = .text
 
+    @Option(help: """
+      Characters to use in text output (unicode|ascii, default: unicode). \
+      In 'ascii' mode, microseconds are printed as 'us' instead of 'µs'. \
+      (Task names are printed as is.)
+      """)
+    internal var charset: TextCharset = .unicode
+
     func run() throws {
       let results = try BenchmarkResults.load(from: input)
       let taskIDs = try tasks.resolve(
@@ -84,7 +91,7 @@ extension _BenchmarkCLI.Results {
           guard sample.count > 0 else { continue }
           func time(_ t: Time?) -> String {
             guard let t else { return "" }
-            return format.cell(amortized ? t.amortized(over: size) : t)
+            return format.cell(amortized ? t.amortized(over: size) : t, charset: charset)
           }
           var row: [String] = []
           if format == .csv {

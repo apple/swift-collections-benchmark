@@ -68,6 +68,30 @@ extension ColorMode {
   }
 }
 
+/// The set of characters to use in text output.
+internal enum TextCharset: String, CaseIterable, Sendable, ExpressibleByArgument {
+  /// Unicode characters: `×` and `µ` in values, and box drawing and Braille
+  /// characters in text charts.
+  case unicode
+  /// Plain ASCII characters only.
+  case ascii
+}
+
+extension TextCharset {
+  /// The multiplication sign used in factors like "2×".
+  internal var times: String {
+    self == .unicode ? "×" : "x"
+  }
+
+  /// A human-readable description of a time value, such as "1.5µs"
+  /// (or "1.5us" in ASCII).
+  internal func text(_ time: Time) -> String {
+    let result = time.description
+    guard self == .ascii else { return result }
+    return result.replacingOccurrences(of: "µ", with: "u")
+  }
+}
+
 /// Returns true if the given file descriptor refers to a terminal.
 internal func _isTerminal(_ fileDescriptor: Int32) -> Bool {
 #if os(Windows)
