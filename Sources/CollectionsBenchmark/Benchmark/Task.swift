@@ -77,13 +77,23 @@ extension Task {
       // Note: Getting the current time in every iteration adds some
       // overhead that slows such tests down a little bit (by 10ns or so
       // for an empty task).
+      //
+      // Like the bulk path below, keep going until we have both collected
+      // at least `options.iterations` samples (including the first one) and
+      // spent at least `minDuration` of wall clock time, unless we run past
+      // `maxDuration`. (The wall clock time includes any setup code
+      // outside the nested measurement, matching the bulk path.)
       var minTime = firstTime
       var iteration = 1
       repeat {
-        let wallClockDuration =
-          Time.since(wallClockStart)
+        let wallClockDuration = Time.since(wallClockStart)
         if wallClockDuration > maxDuration { break }
-        if iteration > options.iterations, wallClockDuration > minTime { break }
+        if
+          iteration >= options.iterations,
+          wallClockDuration >= minDuration
+        {
+          break
+        }
         let time = Timer._nestedMeasure(instance)
         minTime = min(minTime, time)
         iteration += 1
