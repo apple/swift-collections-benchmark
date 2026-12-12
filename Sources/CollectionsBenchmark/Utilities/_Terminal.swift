@@ -12,13 +12,17 @@
 import Foundation
 import ArgumentParser
 
-#if canImport(Darwin)
+#if os(macOS) || os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
 import Darwin
-#elseif canImport(Glibc)
+#elseif os(Linux) || os(FreeBSD) || os(OpenBSD)
+// The C library module depends on the toolchain, not just the OS
+// (e.g., the static Linux SDK uses Musl).
+#if canImport(Glibc)
 import Glibc
 #elseif canImport(Musl)
 import Musl
-#elseif canImport(Android)
+#endif
+#elseif os(Android)
 import Android
 #elseif os(Windows)
 import ucrt
@@ -96,7 +100,7 @@ extension TextCharset {
 internal func _isTerminal(_ fileDescriptor: Int32) -> Bool {
 #if os(Windows)
   return _isatty(fileDescriptor) != 0
-#elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+#elseif os(macOS) || os(iOS) || os(tvOS) || os(watchOS) || os(visionOS) || os(Linux) || os(FreeBSD) || os(OpenBSD) || os(Android)
   return isatty(fileDescriptor) != 0
 #else
   return false
