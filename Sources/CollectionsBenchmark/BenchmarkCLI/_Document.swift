@@ -101,7 +101,11 @@ internal struct _Document {
     _isDirty = false
   }
 
-  mutating func run(benchmark: Benchmark, options: Benchmark.Options) throws {
+  mutating func run(
+    benchmark: Benchmark,
+    options: Benchmark.Options,
+    charset: TextCharset = .unicode
+  ) throws {
     let tasks = try options.resolveTasks(from: benchmark)
     let sizes = try options.resolveSizes()
     print("""
@@ -152,7 +156,7 @@ internal struct _Document {
         print("  ", terminator: "")
       case let .stopCycle(tasks: _, sizes: _, time: time):
         needDot = false
-        print(" -- \(time)")
+        print(" -- \(charset.text(time))")
         try save()
       case let .startSize(tasks: _, size: size):
         if size.rawValue & (size.rawValue - 1) == 0 { // Power of two
@@ -173,7 +177,7 @@ internal struct _Document {
       }
     }
     // FIXME: Report memory usage stats, user/sys/wallclock time
-    print("Finished in \(Tick.now.elapsedTime(since: start))")
+    print("Finished in \(charset.text(Tick.now.elapsedTime(since: start)))")
   }
 
   mutating func merge(results: BenchmarkResults, mode: Mode) {

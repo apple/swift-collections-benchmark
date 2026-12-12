@@ -47,6 +47,13 @@ extension _BenchmarkCLI {
     @Option(name: .customLong("format"), help: "Output format (pretty|compact, default: compact)")
     internal var outputFormat: BenchmarkResults.OutputFormat = .compact
 
+    @Option(help: """
+      Characters to use in progress output (unicode|ascii, default: unicode). \
+      In 'ascii' mode, microseconds are printed as 'us' instead of 'µs'. \
+      (Task names are printed as is.)
+      """)
+    internal var charset: TextCharset = .unicode
+
     @Option(help: "What to do with existing measurements (append|replace|replace-all, default: append)")
     internal var mode: _Document.Mode = .append
 
@@ -73,7 +80,7 @@ extension _BenchmarkCLI {
         opening: output,
         format: outputFormat,
         mode: mode)
-      try document.run(benchmark: benchmark, options: options)
+      try document.run(benchmark: benchmark, options: options, charset: charset)
     }
   }
 }

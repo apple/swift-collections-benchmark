@@ -39,9 +39,9 @@ final class CompareScoreTests: XCTestCase {
     XCTAssertEqual(score.slowerCount, 0)
     XCTAssertEqual(try XCTUnwrap(score.maxSpeedup), 8, accuracy: 1e-9)
     XCTAssertNil(score.maxSlowdown)
-    XCTAssertEqual(score.overallDescription, "4.00× faster")
-    XCTAssertEqual(score.fasterDescription, "2 of 2, up to 8.00×")
-    XCTAssertEqual(score.slowerDescription, "none")
+    XCTAssertEqual(score.overallDescription(), "4.00× faster")
+    XCTAssertEqual(score.fasterDescription(), "2 of 2, up to 8.00×")
+    XCTAssertEqual(score.slowerDescription(), "none")
   }
 
   func testSymmetricChangesCancelOut() throws {
@@ -60,9 +60,9 @@ final class CompareScoreTests: XCTestCase {
     XCTAssertEqual(score.overall, 0.8, accuracy: 1e-9)
     XCTAssertEqual(score.score, 1.25, accuracy: 1e-9)
     XCTAssertEqual(score.result, "slower")
-    XCTAssertEqual(score.overallDescription, "1.25× slower")
-    XCTAssertEqual(score.fasterDescription, "none")
-    XCTAssertEqual(score.slowerDescription, "3 of 3, up to 1.25×")
+    XCTAssertEqual(score.overallDescription(), "1.25× slower")
+    XCTAssertEqual(score.fasterDescription(), "none")
+    XCTAssertEqual(score.slowerDescription(), "3 of 3, up to 1.25×")
   }
 
   func testOutlierDoesNotDominate() throws {
@@ -84,5 +84,7 @@ final class CompareScoreTests: XCTestCase {
     XCTAssertEqual(Score.factor(1.2345), "1.23×")
     XCTAssertEqual(Score.factor(12.345), "12.3×")
     XCTAssertEqual(Score.factor(123.45), "123×")
+    XCTAssertEqual(Score.factor(1.2345, .ascii), "1.23x")
+    XCTAssertEqual(_BenchmarkCLI.Results.Compare.changeDescription(forSpeedup: 0.5, .ascii), "2.00x slower")
   }
 }
