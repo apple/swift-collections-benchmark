@@ -40,6 +40,22 @@ extension FilePath {
       && isDirectory.boolValue
   }
 
+  /// Make sure a directory exists at this path, creating it (and any missing
+  /// parent directories) if necessary. Throws an error if the path refers to
+  /// an existing file that isn't a directory.
+  internal func _createDirectoryIfNeeded() throws {
+    var isDirectory: ObjCBool = false
+    if FileManager.default.fileExists(atPath: self.description, isDirectory: &isDirectory) {
+      guard isDirectory.boolValue else {
+        throw Benchmark.Error("Multifile output must be a directory: \(self)")
+      }
+      return
+    }
+    try FileManager.default.createDirectory(
+      atPath: self.description,
+      withIntermediateDirectories: true)
+  }
+
   /// Synchronously read the contents of the file at this path.
   ///
   /// Unlike `Data(contentsOf:)`, this supports reading from special files

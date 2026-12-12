@@ -214,9 +214,7 @@ extension _BenchmarkCLI.Results {
       }
 
       if multifile {
-        guard output._isDirectory else {
-          throw Benchmark.Error("Multifile output must be a directory: \(output)")
-        }
+        try output._createDirectoryIfNeeded()
         let dir = URL(output, isDirectory: true)
         for (i, (title, _, graphics)) in images.enumerated() {
           let data = try renderer.render(
