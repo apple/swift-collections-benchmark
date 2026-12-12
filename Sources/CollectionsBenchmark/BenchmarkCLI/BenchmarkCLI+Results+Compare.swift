@@ -30,6 +30,16 @@ extension _BenchmarkCLI.Results {
           and 'Slower at' show the number of sizes that got faster or slower, \
           and the largest change at any single size. Tasks are listed in \
           decreasing order of the magnitude of their overall change.
+
+          A size only counts as faster or slower if its change exceeds both \
+          '--size-cutoff' and the noise measured at that size. The noise is \
+          estimated from the spread of measurements across cycles in each \
+          file (the ratio of the median to the minimum), so it needs results \
+          with several cycles; at least 3, preferably 5. Changes within the \
+          noise are shown as such in per-size breakdowns. This can't account \
+          for noise that only shows up between separate runs, so an A/A \
+          comparison of two runs of the same build is still the best way to \
+          learn the noise floor.
           """)
     }
 
@@ -82,6 +92,13 @@ extension _BenchmarkCLI.Results {
 
     @Option(help: "Don't list tasks whose overall change is below this factor, in either direction. (1.05 means 5%; 0 means no cutoff, default: 1.05)")
     var listCutoff: Double = 1.05
+
+    @Option(help: """
+      Don't count a size as faster or slower unless its change exceeds this \
+      factor, in either direction, as well as the noise measured across \
+      cycles at that size. (1.05 means 5%; 0 means no minimum, default: 1.05)
+      """)
+    var sizeCutoff: Double = 1.05
 
     @Option(
       parsing: .unconditional,
@@ -183,7 +200,7 @@ extension _BenchmarkCLI.Results {
           missingSecond.append(afterID)
           continue
         }
-        guard let score = Score(before: before, after: after) else {
+        guard let score = Score(before: before, after: after, sizeCutoff: sizeCutoff) else {
           missingData.append(beforeID.title)
           continue
         }
@@ -212,6 +229,7 @@ extension _BenchmarkCLI.Results {
 
       common.sort(by: { $0.score > $1.score })
 
+      warnAboutCycleCounts(common)
       printTables(common)
 
       guard self.output != nil else { return }
@@ -347,8 +365,9 @@ extension _BenchmarkCLI.Results {
           print()
           print("\(item.first.taskID.title): \(item.score.typesetDescription(charset))")
           if chart {
-            let points = Score.comparableMinimums(item.first, item.second)
-              .map { (size: $0.size, speedup: $0.before.seconds / $0.after.seconds) }
+            let points = Score.comparisons(
+              item.first, item.second, sizeCutoff: sizeCutoff
+            ).map { (size: $0.size, speedup: $0.speedup) }
             print("  Speedup at each size (above 1\(charset.times) means faster):")
             print(
               _SpeedupTextChart(
@@ -412,36 +431,80 @@ extension _BenchmarkCLI.Results {
       switch format {
       case .text:
         table = _TextTable([
-          .init("Size"), .init("Before"), .init("After"), .init("Change", .left),
+          .init("Size"), .init("Before"), .init("After"), .init("Noise"),
+          .init("Change", .left),
         ])
       case .csv:
         table = _TextTable([
           .init("size"), .init("before"), .init("after"),
-          .init("speedup"), .init("result", .left),
+          .init("speedup"), .init("threshold"), .init("result", .left),
         ])
       }
       guard let item else { return table }
-      for (size, before, after) in Score.comparableMinimums(item.first, item.second) {
-        let speedup = before.seconds / after.seconds
+      let comparisons = Score.comparisons(
+        item.first, item.second, sizeCutoff: sizeCutoff)
+      for c in comparisons {
         switch format {
         case .text:
+          let change = Self.changeDescription(forSpeedup: c.speedup, charset)
           table.append([
-            "\(size.rawValue)",
-            format.cell(before, charset: charset),
-            format.cell(after, charset: charset),
-            Self.changeDescription(forSpeedup: speedup, charset),
-          ], style: Self.style(forSpeedup: speedup))
+            "\(c.size.rawValue)",
+            format.cell(c.before, charset: charset),
+            format.cell(c.after, charset: charset),
+            String(format: "±%.1f%%", (c.threshold - 1) * 100),
+            c.isSignificant || c.speedup == 1 ? change : "\(change) (within noise)",
+          ], style: c.isSignificant ? Self.style(forSpeedup: c.speedup) : nil)
         case .csv:
           table.append([
-            "\(size.rawValue)",
-            format.cell(before),
-            format.cell(after),
-            format.cell(speedup),
-            Self.result(forSpeedup: speedup),
+            "\(c.size.rawValue)",
+            format.cell(c.before),
+            format.cell(c.after),
+            format.cell(c.speedup),
+            format.cell(c.threshold),
+            c.isSignificant ? Self.result(forSpeedup: c.speedup) : "same",
           ])
         }
       }
       return table
+    }
+
+    /// Print warnings about measurements that don't have enough cycles to
+    /// estimate noise, or whose cycle counts differ a lot between the two
+    /// files. (Minimum times tend to decrease as more cycles are measured,
+    /// which biases comparisons in favor of the file with more cycles.)
+    func warnAboutCycleCounts(_ items: [_Item]) {
+      var firstCounts: [Int] = []
+      var secondCounts: [Int] = []
+      for item in items {
+        for (size, sample) in item.first {
+          let other = item.second[size]
+          guard sample.count > 0, other.count > 0 else { continue }
+          firstCounts.append(sample.count)
+          secondCounts.append(other.count)
+        }
+      }
+      guard !firstCounts.isEmpty else { return }
+      let minimumCycles = 3
+      for (path, counts) in [(self.first, firstCounts), (self.second, secondCounts)] {
+        let few = counts.filter { $0 < minimumCycles }.count
+        guard few > 0 else { continue }
+        complain("""
+          Note: \(few) of \(counts.count) compared measurements in \(path) \
+          have fewer than \(minimumCycles) cycles, which isn't enough to \
+          estimate noise. Changes at those sizes are only compared \
+          against --size-cutoff. (Use '--cycles 5' or more.)
+          """)
+      }
+      func median(_ values: [Int]) -> Int { values.sorted()[values.count / 2] }
+      let (a, b) = (median(firstCounts), median(secondCounts))
+      if Swift.max(a, b) >= 2 * Swift.min(a, b) {
+        complain("""
+          Note: The files have different numbers of cycles (typically \(a) \
+          vs. \(b)). Minimum times tend to decrease as more cycles are \
+          measured, which biases the comparison in favor of \
+          \(a > b ? self.first : self.second).
+          """)
+      }
     }
 
     func filename(title: String, index: Int, format: ImageFormat) -> String {
@@ -466,37 +529,87 @@ extension _BenchmarkCLI.Results.Compare {
 
     /// The number of sizes that have measurements in both results.
     var sizeCount: Int = 0
-    /// The number of sizes at which the second results are faster.
+    /// The number of sizes at which the second results are faster, by more
+    /// than the size cutoff and the measured noise.
     var fasterCount: Int = 0
-    /// The number of sizes at which the second results are slower.
+    /// The number of sizes at which the second results are slower, by more
+    /// than the size cutoff and the measured noise.
     var slowerCount: Int = 0
 
-    /// The largest speedup factor (before/after) at any size, if any size
-    /// got faster.
+    /// The largest speedup factor (before/after) at any size that
+    /// significantly got faster.
     var maxSpeedup: Double? = nil
-    /// The largest slowdown factor (after/before) at any size, if any size
-    /// got slower.
+    /// The largest slowdown factor (after/before) at any size that
+    /// significantly got slower.
     var maxSlowdown: Double? = nil
 
-    /// Returns the minimum measured times at each size for which both
+    /// The comparison of two sets of measurements at a single size.
+    struct SizeComparison {
+      var size: Size
+      /// The minimum time measured in the first results.
+      var before: Time
+      /// The minimum time measured in the second results.
+      var after: Time
+      /// The speedup factor (before/after). Values above 1 mean the second
+      /// results are faster.
+      var speedup: Double
+      /// The smallest factor (≥ 1) by which the time must change, in either
+      /// direction, to count as faster or slower: the larger of the size
+      /// cutoff and the noise measured in both results.
+      var threshold: Double
+
+      /// True if the change exceeds the threshold.
+      var isSignificant: Bool {
+        Swift.max(speedup, 1 / speedup) > threshold
+      }
+    }
+
+    /// Estimates the noise of a sample of measurements (taken in separate
+    /// cycles) as the natural logarithm of the ratio of its median to its
+    /// minimum. This is zero if there is only a single measurement.
+    ///
+    /// Because comparisons use the minimum, the relevant noise is how far
+    /// the minimum may be from typical values. Comparing two runs of the
+    /// same build, the difference between their minimums at a given size was
+    /// within the sum of their noise estimates for over 90% of sizes.
+    static func noise(of sample: Sample) -> Double {
+      let times = sample.times
+      guard let min = times.first, min.seconds > 0 else { return 0 }
+      let c = times.count
+      let median = c % 2 == 1
+        ? times[c / 2].seconds
+        : (times[c / 2 - 1].seconds + times[c / 2].seconds) / 2
+      return Foundation.log(median / min.seconds)
+    }
+
+    /// Compares the minimum measured times at each size for which both
     /// results have nonzero data.
-    static func comparableMinimums(
-      _ before: TaskResults, _ after: TaskResults
-    ) -> [(size: Size, before: Time, after: Time)] {
-      var result: [(size: Size, before: Time, after: Time)] = []
-      for (size, before) in before {
-        let after = after[size]
-        guard let amin = before.minimum, let bmin = after.minimum else { continue }
-        guard amin.seconds > 0, bmin.seconds > 0 else { continue }
-        result.append((size, amin, bmin))
+    static func comparisons(
+      _ before: TaskResults,
+      _ after: TaskResults,
+      sizeCutoff: Double
+    ) -> [SizeComparison] {
+      let cutoff = Foundation.log(Swift.max(sizeCutoff, 1))
+      var result: [SizeComparison] = []
+      for (size, b) in before {
+        let a = after[size]
+        guard let bmin = b.minimum, let amin = a.minimum else { continue }
+        guard bmin.seconds > 0, amin.seconds > 0 else { continue }
+        let noise = Self.noise(of: b) + Self.noise(of: a)
+        result.append(SizeComparison(
+          size: size,
+          before: bmin,
+          after: amin,
+          speedup: bmin.seconds / amin.seconds,
+          threshold: Foundation.exp(Swift.max(cutoff, noise))))
       }
       return result
     }
 
-    init?(before: TaskResults, after: TaskResults) {
-      let speedups = Self.comparableMinimums(before, after)
-        .map { $0.before.seconds / $0.after.seconds }
-      guard !speedups.isEmpty else { return nil }
+    init?(before: TaskResults, after: TaskResults, sizeCutoff: Double = 1.05) {
+      let comparisons = Self.comparisons(before, after, sizeCutoff: sizeCutoff)
+      guard !comparisons.isEmpty else { return nil }
+      let speedups = comparisons.map { $0.speedup }
       sizeCount = speedups.count
 
       // Use the geometric mean of the per-size ratios: unlike the arithmetic
@@ -504,11 +617,14 @@ extension _BenchmarkCLI.Results.Compare {
       // at one size and a 2× slowdown at another average out to 1×), and it
       // isn't dominated by a few sizes with extreme changes.
       // Sum the logarithms in sorted order to minimize rounding errors.
+      // (This includes changes within the noise at each size; averaging over
+      // many sizes reduces their effect.)
       let logSum = speedups.map { Foundation.log($0) }.sorted().reduce(into: 0, { $0 += $1 })
       overall = Foundation.exp(logSum / Double(sizeCount))
       score = overall < 1 ? 1 / overall : overall
 
-      for speedup in speedups {
+      for comparison in comparisons where comparison.isSignificant {
+        let speedup = comparison.speedup
         if speedup > 1 {
           fasterCount += 1
           maxSpeedup = Swift.max(maxSpeedup ?? 1, speedup)

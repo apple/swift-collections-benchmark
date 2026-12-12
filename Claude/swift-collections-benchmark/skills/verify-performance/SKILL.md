@@ -60,14 +60,17 @@ Keep runs focused and short enough to repeat:
 - Limit sizes with `--max-size` (and possibly `--min-size`) if the full 1…1M range is unnecessary or too slow.
 - Use `-n` / `--dry-run` to confirm the task selection before a long run.
 
-**Interleave** the baseline and candidate runs instead of running all of one and then all of the other. That way thermal state, background load, and CPU frequency drift affect both sides equally. Results append to the output file by default, so alternating short runs works well:
+**Interleave** the baseline and candidate runs instead of running all of one and then all of the other. That way thermal state, background load, and CPU frequency drift affect both sides equally. Results append to the output file by default, so alternating short runs works well. This loop also collects a second baseline (`before-b.json`) for the A/A comparison in step 5:
 
 ```sh
 for round in 1 2 3; do
-  "$BEFORE" run "$SCRATCH/before.json" --cycles 2 --filter '<regex>'
-  "$AFTER"  run "$SCRATCH/after.json"  --cycles 2 --filter '<regex>'
+  "$BEFORE" run "$SCRATCH/before.json"   --cycles 2 --filter '<regex>'
+  "$AFTER"  run "$SCRATCH/after.json"    --cycles 2 --filter '<regex>'
+  "$BEFORE" run "$SCRATCH/before-b.json" --cycles 2 --filter '<regex>'
 done
 ```
+
+Give every file the same total number of cycles, and at least 3 (preferably 5 or more). `results compare` estimates the noise at each size from the spread across cycles, which needs several of them. Minimum times also keep decreasing as more cycles are measured, so a file with more cycles has an unfair advantage. (Newer versions of `results compare` print a note in both cases.)
 
 Always write to **fresh** results files for a new comparison. Appending to a file left over from an older build silently mixes the two builds' data.
 
@@ -78,14 +81,15 @@ Measurement hygiene. Tell the user about these rather than silently ignoring the
 
 ### 5. Establish the noise floor (A/A comparison)
 
-A difference only counts if it's clearly bigger than the run-to-run variation between two identical builds. Measure that variation directly by comparing the baseline against *itself*:
+A difference only counts if it's clearly bigger than the run-to-run variation between two identical builds. Measure that variation directly by comparing the baseline against *itself*, using the second baseline collected in step 4:
 
 ```sh
-"$BEFORE" run "$SCRATCH/before-b.json" --cycles 2 --filter '<regex>'   # interleave this too
 "$BEFORE" results compare "$SCRATCH/before.json" "$SCRATCH/before-b.json" --list-cutoff 0
 ```
 
 The A/A comparison shows how large a difference pure noise produces on this machine for these tasks. Typically that's an overall change of 1–5%, with individual sizes varying more, and it can be much higher for tiny sizes or allocation-heavy tasks. Treat any before/after change that's not comfortably above the A/A change for the same task as **no measurable change**.
+
+Newer versions of `results compare` already ignore per-size changes that are within the noise measured across cycles in each file (see step 7). That removes most of the per-size noise, but not all of it. Some variation only shows up *between* separate runs, never within one. For example, hashed collections get a new random seed in every process, so their collision patterns differ from run to run. Only the A/A comparison reveals that, so don't skip it.
 
 ### 6. Compare
 
@@ -98,11 +102,11 @@ The A/A comparison shows how large a difference pure noise produces on this mach
     --output "$SCRATCH/charts" --multifile --chart-labels baseline candidate
 ```
 
-The first prints a summary table for every task, followed by a text chart of the speedup at each size for each task whose change exceeds the chart cutoff (newer package versions; `--no-text-charts` turns them off). The second (`--per-size`) adds a breakdown for each task, with the minimum time in each file at every size and how much faster or slower the candidate is there. Use it to see *where* a change helps or hurts without needing charts. The third renders a single self-contained HTML report with before/after charts, for the user. The fourth writes the same charts as one image file per task (named like `01 <task title>.png`) into the `charts` directory, for you to look at and to show in your report (see steps 7 and 8). Both chart commands only chart tasks whose overall change exceeds `--chart-cutoff` (default 1.10, i.e. 10%). Use `--chart-cutoff 0` to chart everything, together with `--filter` to limit charts to the tasks that matter.
+The first prints a summary table for every task, followed by a text chart of the speedup at each size for each task whose change exceeds the chart cutoff (newer package versions; `--no-text-charts` turns them off). The second (`--per-size`) adds a breakdown for each task, with the minimum time in each file at every size and how much faster or slower the candidate is there. Newer versions also show the noise threshold at each size (`Noise`, e.g. `±8.0%`), and mark changes that don't exceed it as `(within noise)`, uncolored. Use it to see *where* a change helps or hurts without needing charts. The third renders a single self-contained HTML report with before/after charts, for the user. The fourth writes the same charts as one image file per task (named like `01 <task title>.png`) into the `charts` directory, for you to look at and to show in your report (see steps 7 and 8). Both chart commands only chart tasks whose overall change exceeds `--chart-cutoff` (default 1.10, i.e. 10%). Use `--chart-cutoff 0` to chart everything, together with `--filter` to limit charts to the tasks that matter.
 
 Per-task images are PNG files on Apple platforms. Elsewhere (for example on Linux), the tool can only produce SVG and HTML: check with `<exe> info --image-formats`. Older package versions require the `--output` directory to exist already, so `mkdir -p` it first if you get a "must be a directory" error. Also read the warnings printed above the table: "Tasks missing from first/second file" and "Tasks with no overlapping measurements" mean that some data couldn't be compared at all.
 
-For scripted processing, add `--table-format csv`. This prints one machine-readable table on stdout (status messages go to stderr), with times in seconds. Without `--per-size` it's the summary, with columns `task,score,overall_speedup,result,sizes,faster_sizes,slower_sizes,max_speedup,max_slowdown`. With `--per-size` it's the breakdown, with columns `task,size,before,after,speedup,result`. Similarly, `results show <file> [--table-format csv]` prints the raw per-size statistics of a single results file (sample count, min, mean, stddev, max). Use it to check the sample counts and spread.
+For scripted processing, add `--table-format csv`. This prints one machine-readable table on stdout (status messages go to stderr), with times in seconds. Without `--per-size` it's the summary, with columns `task,score,overall_speedup,result,sizes,faster_sizes,slower_sizes,max_speedup,max_slowdown`. With `--per-size` it's the breakdown, with columns `task,size,before,after,speedup,threshold,result`. Here `threshold` is the factor (≥ 1) that the change must exceed to count, and `result` is `same` for changes within it. (Older versions lack the `threshold` column, and their `result` reflects any nonzero difference.) Similarly, `results show <file> [--table-format csv]` prints the raw per-size statistics of a single results file (sample count, min, mean, stddev, max). Use it to check the sample counts and spread.
 
 ### 7. Interpret the comparison correctly
 
@@ -118,7 +122,7 @@ Tasks that changed by more than 5% overall, largest change first:
 ```
 
 - **Overall**: the geometric mean of the per-size `before/after` speedup ratios, shown as a factor with its direction. Speedups and slowdowns of the same factor cancel out, but a single number still can't tell you where the change happened. Never quote it without also checking the per-size picture.
-- **Faster at / Slower at**: how many sizes got faster or slower, and the largest change at any single size. Any nonzero difference counts here, so a handful of "slower" sizes with a maximum of 1.02× is likely noise. Compare against the A/A run.
+- **Faster at / Slower at**: how many sizes got faster or slower, and the largest change at any single size. In newer versions, a size only counts if its change exceeds both `--size-cutoff` (default 1.05, i.e. 5%) and the noise measured at that size: the spread across cycles (median over minimum) in each file, added together. With too few cycles to estimate noise, only the cutoff applies, and a note says so. In two runs of the same build, about 3% of sizes still counted as changed, so a few isolated "faster" or "slower" sizes are still likely noise. Compare against the A/A run. Older versions count *any* nonzero difference here, so there, a handful of "slower" sizes with a maximum of 1.02× is almost certainly noise.
 - Tasks are sorted by the magnitude of their overall change, regardless of direction, so regressions and improvements are interleaved.
 
 A result like the first row (dramatically faster at large sizes, yet slower at small ones) is common. It's an important part of the answer, and you must report it.
