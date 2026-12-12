@@ -1,9 +1,10 @@
-// swift-tools-version:5.3
+// swift-tools-version:6.4
 
 import PackageDescription
 
 let package = Package(
     name: "Kalimba",
+    platforms: [.macOS(.v15), .iOS(.v18), .watchOS(.v11), .tvOS(.v18), .visionOS(.v2)],
     products: [
         .library(
             name: "Kalimba",
@@ -11,8 +12,8 @@ let package = Package(
         .executable(name: "kalimba-benchmark", targets: ["kalimba-benchmark"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-collections-benchmark", from: "0.0.1"),
-        .package(url: "https://github.com/apple/swift-collections", from: "0.0.1"),
+        .package(url: "https://github.com/apple/swift-collections-benchmark", from: "0.0.5"),
+        .package(url: "https://github.com/apple/swift-collections", from: "1.1.0"),
     ],
     targets: [
         .target(
@@ -20,7 +21,7 @@ let package = Package(
             dependencies: [
                 .product(name: "Collections", package: "swift-collections"),
             ]),
-        .target(
+        .executableTarget(
             name: "kalimba-benchmark",
             dependencies: [
                 "Kalimba",
