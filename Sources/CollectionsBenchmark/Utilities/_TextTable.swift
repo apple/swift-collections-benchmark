@@ -1,0 +1,121 @@
+//===----------------------------------------------------------------------===//
+//
+// This source file is part of the Swift Collections open source project
+//
+// Copyright (c) 2025 Apple Inc. and the Swift project authors
+// Licensed under Apache License v2.0 with Runtime Library Exception
+//
+// See https://swift.org/LICENSE.txt for license information
+//
+//===----------------------------------------------------------------------===//
+
+import Foundation
+import ArgumentParser
+
+/// The output format of tabular data printed by the command line tool.
+internal enum TableFormat: String, CaseIterable, Sendable, ExpressibleByArgument {
+  /// Human-readable text with aligned columns and abbreviated units.
+  case text
+  /// Comma-separated values (RFC 4180), with a header row. Times are printed
+  /// in seconds, at full precision.
+  case csv
+}
+
+/// A simple table of strings that can be rendered as aligned text or as CSV.
+internal struct _TextTable {
+  internal enum Alignment {
+    case left
+    case right
+  }
+
+  internal struct Column {
+    var title: String
+    var alignment: Alignment
+
+    init(_ title: String, _ alignment: Alignment = .right) {
+      self.title = title
+      self.alignment = alignment
+    }
+  }
+
+  internal var columns: [Column]
+  internal var rows: [[String]] = []
+
+  internal init(_ columns: [Column]) {
+    self.columns = columns
+  }
+
+  internal mutating func append(_ row: [String]) {
+    precondition(row.count == columns.count, "Mismatching column count")
+    rows.append(row)
+  }
+
+  internal func render(_ format: TableFormat, indent: String = "") -> String {
+    switch format {
+    case .text: return _renderText(indent: indent)
+    case .csv: return _renderCSV()
+    }
+  }
+
+  internal func _renderText(indent: String) -> String {
+    var widths = columns.map { $0.title.count }
+    for row in rows {
+      for (i, cell) in row.enumerated() {
+        widths[i] = Swift.max(widths[i], cell.count)
+      }
+    }
+    func line(_ cells: [String]) -> String {
+      var result = indent
+      for (i, cell) in cells.enumerated() {
+        let padding = String(repeating: " ", count: widths[i] - cell.count)
+        let isLast = (i == cells.count - 1)
+        switch columns[i].alignment {
+        case .left: result += isLast ? cell : cell + padding
+        case .right: result += padding + cell
+        }
+        if !isLast { result += "  " }
+      }
+      return result + "\n"
+    }
+    var result = line(columns.map { $0.title })
+    for row in rows {
+      result += line(row)
+    }
+    return result
+  }
+
+  internal func _renderCSV() -> String {
+    func escape(_ cell: String) -> String {
+      guard cell.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline })
+      else { return cell }
+      return "\"" + cell.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+    func line(_ cells: [String]) -> String {
+      cells.map(escape).joined(separator: ",") + "\n"
+    }
+    var result = line(columns.map { $0.title })
+    for row in rows {
+      result += line(row)
+    }
+    return result
+  }
+}
+
+extension TableFormat {
+  /// Format a time value for a table cell in this format.
+  internal func cell(_ time: Time?) -> String {
+    guard let time else { return "" }
+    switch self {
+    case .text: return time.description
+    case .csv: return "\(time.seconds)"
+    }
+  }
+
+  /// Format a dimensionless ratio for a table cell in this format.
+  internal func cell(_ value: Double) -> String {
+    switch self {
+    case .text: return String(format: "%.3f", value)
+    case .csv: return "\(value)"
+    }
+  }
+}
