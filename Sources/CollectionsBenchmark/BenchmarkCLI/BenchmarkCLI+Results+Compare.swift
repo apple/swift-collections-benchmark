@@ -251,10 +251,19 @@ extension _BenchmarkCLI.Results {
         results.add(before.withLabel(chartLabels[0]))
         results.add(after.withLabel(chartLabels[1]))
 
-        let chart = Chart(
+        var chart = Chart(
           taskIDs: results.alltaskIDs(),
           in: results,
           options: try chartOptions.chartOptions())
+        // Fade the parts of the curves that didn't change beyond the noise.
+        let comparisons = Score.comparisons(before, after, sizeCutoff: sizeCutoff)
+        let significant = Set(comparisons.filter { $0.isSignificant }.map { $0.size })
+        chart._significance = Chart._Significance(
+          compared: Set(comparisons.map { $0.size }),
+          significant: significant,
+          caption: significant.isEmpty
+            ? "no size changed beyond the noise"
+            : "faded: no change beyond the noise")
         let graphics = chart.draw(
           bounds: chartOptions._bounds,
           theme: theme,
