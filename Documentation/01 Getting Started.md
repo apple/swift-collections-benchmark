@@ -71,10 +71,10 @@ Output file: /Users/klorentey/Projects/swift-collections-benchmark-demo/results
 Appending to existing data (if any) for these tasks/sizes.
 
 Collecting data:
-  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 31.2s
-  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 31.2s
-  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 31.2s
-Finished in 93.6s
+  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 32s
+  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 31.7s
+  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 31.6s
+Finished in 95.3s
 $
 ```
 
@@ -105,7 +105,7 @@ The chart shows that the average time spent on each element initially starts hig
 
 For input counts above 256 elements or so, our `kalimbaOrdered` curve looks like a straight(ish) line, roughly doubling in time every time we double the input size -- this slope indicates that the per-element execution time is linear, which means that the overall time to process all items is quadratic. So we've confirmed our original estimate.
 
-Weirdly, the curve stops short before the input reaches a quarter million elements. This is by design! When a benchmark's per-element execution time crosses a predefined limit, the tool stops running that particular benchmark on any larger size, to prevent quadratic benchmarks from holding up results -- otherwise the benchmark could take hours or even multiple days/weeks to complete. The threshold is set to 10µs by default, which seems to be a pretty good cutoff for microbenchmarks. However, if you need to go higher (or lower), you can use the `run` command's `--amortized-cutoff` option to set your own limit, or use `--disable-cutoff` to disable it altogether.
+Weirdly, the curve stops at about a quarter million elements, well short of the million we asked for. This is by design! When a benchmark's per-element execution time crosses a predefined limit, the tool stops running that particular benchmark on any larger size, to prevent quadratic benchmarks from holding up results -- otherwise the benchmark could take hours or even multiple days/weeks to complete. The threshold is set to 10µs by default, which seems to be a pretty good cutoff for microbenchmarks. However, if you need to go higher (or lower), you can use the `run` command's `--amortized-cutoff` option to set your own limit, or use `--disable-cutoff` to disable it altogether.
 
 The `render` command also comes with its own options that lets you control chart formatting -- check out its `--help`! You'll find options to switch to linear scales (`--linear-size`, `--linear-time`), show the full execution time instead of the per-element value (`--amortized false`), ignore outliers above a certain percentile (`--percentile 90`), control the ranges shown (`--min-time 10ns`, `--max-size 2M`), etc. etc. There are so many things to tweak!
 
@@ -148,10 +148,10 @@ Output file: /Users/klorentey/Projects/swift-collections-benchmark-demo/results-
 Appending to existing data (if any) for these tasks/sizes.
 
 Collecting data:
-  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 1.38s
   1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 1.31s
-  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 1.3s
-Finished in 3.98s
+  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 1.32s
+  1.2.4...8...16...32...64...128...256...512...1k...2k...4k...8k...16k...32k...64k...128k...256k...512k...1M -- 1.31s
+Finished in 3.94s
 ```
 
 Well this is already quite promising -- it ran in less than five seconds, while the original took more than a full minute!
@@ -163,29 +163,53 @@ $ swift run -c release kalimba-benchmark results compare results results-deque
 Comparing results (before) to results-deque (after).
 Tasks that changed by more than 5% overall, largest change first:
   Overall       Faster at              Slower at              Task
-  16.3× faster  51 of 68, up to 3919×  17 of 68, up to 1.65×  kalimbaOrdered
+  16.4× faster  50 of 68, up to 4123×  17 of 68, up to 1.62×  kalimbaOrdered
+
+kalimbaOrdered: 16.4× faster overall; faster at 50 of 68 sizes (up to 4123×), slower at 17 of 68 sizes (up to 1.62×)
+  Speedup at each size (above 1× means faster):
+  5000× ┤                                                                  ⢀⡠⠤
+        │                                                              ⢀⡠⠔⠊⠁
+  1000× ┤                                                          ⢀⠤⠔⠊⠁
+        │                                                       ⡠⠒⠊⠁
+        │                                                   ⣀⠤⠒⠉
+   100× ┤                                              ⢀⡠⠤⠒⠉
+        │                                          ⢀⡠⠔⠊⠁
+    10× ┤                                      ⣀⠤⠒⠊⠁
+        │                                ⣀⣀⠤⠒⠒⠉
+        │                           ⢀⡠⠔⠒⠉
+     1× ┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄⣀⣀⠤⠔⠒⠊⠉⠁┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+        │⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠉⠉⠉⠉⠉⠉⠉⠉⠉
+         ▼   ▼ ▼▼ ▼▼▼▼▼▼▼▼▼▼▼▼ ▲▲▲▲▲ ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲ ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲ ▲▲▲
+        └┬──────┬───────┬───────┬──────┬───────┬──────┬───────┬───────┬──────┬
+         1      4       16      64    256      1k     4k     16k     64k  256k
+  ▲/▼: faster/slower by more than the noise at that size
 ```
 
-The first file is treated as the baseline, and the second as the candidate to compare against it. The tool compares the fastest measurement at each input size that appears in both files. In this case, it tells us that on average across the 68 sizes (taking the geometric mean of the speedup at each size), the `Deque`-based implementation is 16.3 times faster than the original. That's pretty good! It's not all roses, though. The other two columns show that while 51 sizes got faster (by as much as 3919 times!), there were 17 sizes where `Deque` measured slower, by up to 1.65×.
+The first file is treated as the baseline, and the second as the candidate to compare against it. The tool compares the fastest measurement at each input size that appears in both files. In this case, it tells us that on average across the 68 sizes (taking the geometric mean of the speedup at each size), the `Deque`-based implementation is 16.4 times faster than the original. That's pretty good! It's not all roses, though. The other two columns show that while 50 sizes got faster (by as much as 4123 times!), there were 17 sizes where `Deque` measured slower, by up to 1.62×.
 
-Averages can hide a lot of detail, so it's always worth checking where the differences are. Adding the `--per-size` flag prints the before and after times at each individual size. But to get a good overview, let's produce a graphical rendering:
+Benchmark measurements are always somewhat noisy, so a size only counts as faster or slower if its change is larger than 5%, and larger than the noise measured at that size. (The noise is estimated from how much the measurements vary across cycles -- another reason to run several of them.) Here, the one remaining size (48 elements) changed by just 2%, so it doesn't count either way.
+
+Averages can hide a lot of detail, so it's always worth checking where the differences are. The text chart below the table shows the speedup at each size: `Deque` is slower than `Array` for small inputs, but the tables turn at around 48 elements, and from then on its lead keeps growing with the input size. The markers below the chart show which sizes changed by more than the noise. Adding the `--per-size` flag prints the before and after times at each individual size. But to get a good overview, let's produce a graphical rendering:
 
 ```shellsession
 $ swift run -c release kalimba-benchmark results compare results results-deque --output diff.html
 Comparing results (before) to results-deque (after).
 Tasks that changed by more than 5% overall, largest change first:
   Overall       Faster at              Slower at              Task
-  16.3× faster  51 of 68, up to 3919×  17 of 68, up to 1.65×  kalimbaOrdered (*)
+  16.4× faster  50 of 68, up to 4123×  17 of 68, up to 1.62×  kalimbaOrdered (*)
 (*) Included in the generated charts.
+...
 1 image written to diff.html
 $ open diff.html
 ```
 
 > #### Benchmark differentials
 > 
-> 1. kalimbaOrdered: 16.3× faster overall; faster at 51 of 68 sizes (up to 3919×), slower at 17 of 68 sizes (up to 1.65×)
+> 1. kalimbaOrdered: 16.4× faster overall; faster at 50 of 68 sizes (up to 4123×), slower at 17 of 68 sizes (up to 1.62×)
 > 
 > <img src="./Assets/kalimbaOrdered.png">
+
+In these charts, the parts of the curves at sizes that didn't change beyond the noise are drawn faded -- here, that's just a short stretch around the crossover point.
 
 Well that still looks like a great optimization to me -- `Array` is faster at small sizes, but as the data grows, it cannot keep up with `Deque` at all. (By the way, I'm pretty sure that gap at small sizes will shrink as the Collections package improves! `Array` has already received more than half a decade's worth of performance work, but work on `Deque` is just getting started. 😉)
 
