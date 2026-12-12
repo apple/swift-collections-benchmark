@@ -147,6 +147,18 @@ internal struct _Document {
     print()
     #endif
 
+    let schedulingMessages = _prepareSchedulingForMeasurements()
+    for (message, isWarning) in schedulingMessages {
+      if isWarning {
+        complain(message)
+      } else {
+        print(message)
+      }
+    }
+    if !schedulingMessages.isEmpty {
+      print()
+    }
+
     print("Collecting data:")
     let start = Tick.now
     var needDot = false
