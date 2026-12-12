@@ -111,12 +111,14 @@ internal func _isTerminal(_ fileDescriptor: Int32) -> Bool {
 /// sequences.
 internal enum _TextStyle: Sendable {
   case bold
+  case dim
   case green
   case red
 
   internal var _escapeCode: String {
     switch self {
     case .bold: return "\u{1B}[1m"
+    case .dim: return "\u{1B}[2m"
     case .green: return "\u{1B}[32m"
     case .red: return "\u{1B}[31m"
     }

@@ -104,10 +104,25 @@ internal struct _DotCanvas {
 /// A text chart showing the speedup factor (before/after) of a benchmark
 /// task at each measured input size, on log-log scales, with a reference
 /// line at 1× (no change).
+///
+/// If the points carry significance information (i.e., whether each change
+/// exceeds the noise at its size), the chart distinguishes significant
+/// changes: only those are colored green or red (changes within the noise
+/// are dimmed), and a row of markers below the plot shows which sizes got
+/// significantly faster (▲) or slower (▼), so that this is visible without
+/// colors too.
 internal struct _SpeedupTextChart {
-  /// The speedup factor at each size. Values above 1 mean the second set of
-  /// results was faster.
-  var points: [(size: Size, speedup: Double)]
+  struct Point {
+    var size: Size
+    /// The speedup factor. Values above 1 mean the second set of results
+    /// was faster.
+    var speedup: Double
+    /// Whether the change exceeds the noise at this size, if known.
+    var isSignificant: Bool?
+  }
+
+  /// The data points, sorted by size.
+  var points: [Point]
 
   /// The total width of the chart in characters, including the vertical
   /// axis and its labels (but not the indentation). The default fits in an
@@ -118,12 +133,24 @@ internal struct _SpeedupTextChart {
   /// The number of character rows in the plot area.
   var height: Int = 12
 
-  init(points: [(size: Size, speedup: Double)], width: Int = 76, height: Int = 12) {
+  init(points: [Point], width: Int = 76, height: Int = 12) {
     self.points = points
       .filter { $0.speedup.isFinite && $0.speedup > 0 }
       .sorted { $0.size < $1.size }
     self.width = width
     self.height = height
+  }
+
+  init(points: [(size: Size, speedup: Double)], width: Int = 76, height: Int = 12) {
+    self.init(
+      points: points.map { Point(size: $0.size, speedup: $0.speedup) },
+      width: width,
+      height: height)
+  }
+
+  /// True if the points carry significance information.
+  var hasSignificance: Bool {
+    points.contains { $0.isSignificant != nil }
   }
 
   func render(charset: TextCharset, colors: Bool, indent: String = "") -> String {
@@ -222,6 +249,21 @@ internal struct _SpeedupTextChart {
       canvas.drawLine(from: a, to: b)
     }
 
+    // The character column of each point, and (if we know which changes are
+    // significant) the nearest point to each column, which decides whether
+    // to color the curve there.
+    let pointColumns = dots.map { $0.x / canvas.cellWidth }
+    let showSignificance = hasSignificance
+    var nearestPoint: [Int] = []
+    if showSignificance {
+      nearestPoint = (0 ..< columns).map { column in
+        let center = column * canvas.cellWidth + canvas.cellWidth / 2
+        return dots.indices.min {
+          abs(dots[$0].x - center) < abs(dots[$1].x - center)
+        }!
+      }
+    }
+
     // Horizontal axis ticks: powers of two, thinned out so that labels
     // (up to four characters wide) don't collide.
     let columnsPerDoubling = Double(columns) / (xMax - xMin)
@@ -255,12 +297,18 @@ internal struct _SpeedupTextChart {
         if let c = canvas.character(column: column, row: row) {
           character = c
           if colors {
-            // Color dots above the baseline green, and below it red.
+            // Color dots above the baseline green, and below it red. If we
+            // know which changes are significant, dim the parts of the curve
+            // that are within the noise instead.
             let cellDots = canvas.dots(column: column, row: row)
               .map { row * canvas.cellHeight + $0.y }
             let above = cellDots.filter { $0 < baselineDot }.count
             let below = cellDots.filter { $0 > baselineDot }.count
-            style = above > below ? .green : below > above ? .red : nil
+            if showSignificance, points[nearestPoint[column]].isSignificant != true {
+              style = .dim
+            } else {
+              style = above > below ? .green : below > above ? .red : nil
+            }
           }
         } else if row == baselineRow {
           character = unicode ? "┄" : "-"
@@ -277,6 +325,40 @@ internal struct _SpeedupTextChart {
       if currentStyle != nil { cells += _TextStyle._reset }
       line += cells
       // Trim trailing whitespace (but not inside escape sequences).
+      while line.last == " " { line.removeLast() }
+      result += line + "\n"
+    }
+
+    // Significance markers: a row showing which sizes got significantly
+    // faster or slower, aligned with the plot.
+    let fasterMark: Character = unicode ? "▲" : "^"
+    let slowerMark: Character = unicode ? "▼" : "v"
+    if showSignificance {
+      // For each column, the largest significant change (as a log factor).
+      var strongest: [Double?] = Array(repeating: nil, count: columns)
+      for (i, point) in points.enumerated()
+      where point.isSignificant == true && point.speedup != 1 {
+        let column = pointColumns[i]
+        guard column < columns else { continue }
+        let y = log10(point.speedup)
+        if abs(y) > abs(strongest[column] ?? 0) { strongest[column] = y }
+      }
+      var line = indent + String(repeating: " ", count: labelWidth + 2)
+      if strongest.allSatisfy({ $0 == nil }) {
+        line += "(no size changed beyond the noise)"
+      } else {
+        var currentStyle: _TextStyle? = nil
+        for y in strongest {
+          let style: _TextStyle? = y == nil ? nil : y! > 0 ? .green : .red
+          if colors, style != currentStyle {
+            if currentStyle != nil { line += _TextStyle._reset }
+            if let style { line += style._escapeCode }
+            currentStyle = style
+          }
+          line.append(y == nil ? " " : y! > 0 ? fasterMark : slowerMark)
+        }
+        if currentStyle != nil { line += _TextStyle._reset }
+      }
       while line.last == " " { line.removeLast() }
       result += line + "\n"
     }
@@ -302,6 +384,11 @@ internal struct _SpeedupTextChart {
     var labelLine = String(labels)
     while labelLine.last == " " { labelLine.removeLast() }
     result += indent + labelLine + "\n"
+
+    if showSignificance {
+      result += indent + "\(fasterMark)/\(slowerMark): faster/slower by more than the noise at that size"
+      result += colors ? "; dimmed: within noise\n" : "\n"
+    }
     return result
   }
 
