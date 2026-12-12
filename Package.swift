@@ -35,8 +35,12 @@ let package = Package(
   ],
   targets: [
     .target(
+      name: "_CollectionsBenchmarkShims",
+      path: "Sources/_CollectionsBenchmarkShims"),
+    .target(
       name: "CollectionsBenchmark",
       dependencies: [
+        "_CollectionsBenchmarkShims",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "SystemPackage", package: "swift-system"),
       ],
