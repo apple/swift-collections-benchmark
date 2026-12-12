@@ -83,19 +83,52 @@ public struct Timer {
     return Int(max(100, min(Double(_nestedBatchSize), estimate)))
   }
 
+  /// Returns the smallest number of nested samples worth averaging in a
+  /// batch, for a task whose nested measurements take about `duration` each:
+  /// enough to last about 20µs, but between 1 and `limit`. (Samples of long
+  /// tasks are much longer than the clock resolution, so they don't need
+  /// averaging.)
+  internal static func _minimumNestedBatchSize(
+    forSampleDuration duration: Time,
+    limit: Int
+  ) -> Int {
+    guard duration.seconds > 0 else { return limit }
+    let estimate = (20e-6 / duration.seconds).rounded(.up)
+    return Int(max(1, min(Double(limit), estimate)))
+  }
+
   /// The overhead of a nested `Timer.measure` call, i.e., the time it reports
   /// for an empty closure. This mostly consists of the cost of reading the
-  /// clock. It is calibrated once per process, using the same batch-averaging
-  /// method that we use to measure tasks.
+  /// clock. It is calibrated once per process, using the same method that we
+  /// use to measure tasks: the low percentile of batch averages.
   internal static let _nestedOverhead: Time = {
     let body: (inout Timer) -> Void = { timer in timer.measure {} }
-    var best = Time.eternity
-    for _ in 0 ..< 200 {
-      best = min(best, _nestedBatchMeasure(iterations: _nestedBatchSize, body))
+    let averages = (0 ..< 200).map { _ in
+      _nestedBatchMeasure(iterations: _nestedBatchSize, body)
     }
-    _debug("Calibrated nested measurement overhead: \(best)")
-    return best
+    let overhead = _lowPercentile(of: averages)!
+    _debug("Calibrated nested measurement overhead: \(overhead)")
+    return overhead
   }()
+
+  /// Returns the 10th percentile of a list of nested batch averages, or nil
+  /// if the list is empty.
+  ///
+  /// We use this rather than the minimum to summarize nested measurements.
+  /// Like the minimum, it ignores batches slowed down by interruptions such
+  /// as context switches. But batch averages still have some random noise
+  /// left over from the quantization of individual samples, and the minimum
+  /// of many such averages lands deep in the low tail of this noise, by an
+  /// amount that depends on the number and size of batches. That made results
+  /// several nanoseconds too low, because tasks are measured with a different
+  /// number of batches than the calibration of the overhead. A low percentile
+  /// is much less sensitive to this. (With fewer than 10 batches, it is the
+  /// same as the minimum.)
+  internal static func _lowPercentile(of averages: [Time]) -> Time? {
+    guard !averages.isEmpty else { return nil }
+    let sorted = averages.sorted()
+    return sorted[(sorted.count - 1) / 10]
+  }
 
   /// The smallest result we report for a nested measurement.
   ///
