@@ -63,11 +63,12 @@ Chart options (also accepted by `results compare` and `library render`):
 
 - `results compare <first> <second>`: summarize the differences between two results files (first = baseline, second = candidate). Prints a table of the overall change per task, with the number of faster and slower sizes, sorted by the magnitude of the change. See the interpretation section in `SKILL.md`.
   - `--list-cutoff <factor>` (default 1.05, i.e. 5%; 0 lists all tasks): hide tasks whose overall change is smaller, in either direction.
+  - `--size-cutoff <factor>` (default 1.05; 0 means no minimum; in versions after 0.0.4): only count a size as faster or slower if its change exceeds this factor *and* the noise measured across cycles at that size in both files. Prints a note if some measurements have fewer than 3 cycles (so noise can't be estimated) or if the two files' cycle counts differ by 2× or more.
   - `--output <path>`: also render charts. A `.html` path gives one document. With `--multifile`, the path is a directory that receives one image per task (PNG on Apple platforms, SVG elsewhere), named `NN <task title>.<ext>`; missing directories are created (in versions after 0.0.4).
   - `--chart-cutoff <factor>` (default 1.10, i.e. 10%; 0 charts all tasks), `--max-charts <n>`.
   - `--chart-labels <before> <after>`: legend labels (default `before after`).
   - `--first-label`, `--second-label`: compare labeled tasks (from `run --label`). This lets you compare two variants stored in one file.
-  - `--per-size`: also print a per-size breakdown for each listed task (the minimum times before and after at each size, and the change).
+  - `--per-size`: also print a per-size breakdown for each listed task (the minimum times before and after at each size, the noise threshold, and the change, marked `(within noise)` if it doesn't exceed the threshold).
   - `--table-format text|csv` (default text): in `csv`, print a single table on stdout (the per-size breakdown if `--per-size` is given, otherwise the summary), with times in seconds. Status messages go to stderr.
   - `--text-charts` / `--no-text-charts` (default on): after the summary, print a text chart of the speedup at each size for each task that passes `--chart-cutoff` / `--max-charts`. Never printed in `csv` format.
   - `--text-chart-width <n>` (default 76, including axis labels) and `--text-chart-height <n>` (default 12 lines): text chart dimensions. The default width fits an 80-column terminal and labels every other power of two from 1 to 1M.
