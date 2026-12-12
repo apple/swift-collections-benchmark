@@ -82,8 +82,9 @@ extension Task {
     // `Timer.measure` itself (~20ns). Taking the minimum of such samples
     // would systematically underestimate short tasks (by up to a few ticks),
     // so instead we average samples within each batch (which averages out
-    // the quantization error), subtract the calibrated overhead of an
-    // empty nested measurement, and take the minimum across batches.
+    // the quantization error), take a low percentile of the batch averages
+    // (see `Timer._lowPercentile(of:)`), and subtract the overhead of an
+    // empty nested measurement, calibrated the same way.
     //
     // Don't run the task more than `batchSize` number of times before
     // stopping to collect statistics. Batching iterations like this reduces
@@ -98,15 +99,15 @@ extension Task {
     //
     // Nested measurements adjust their batch size based on the duration of
     // the task: the average of a batch of quantized samples still has some
-    // noise (~2ns for 100 samples of a short task), and taking the minimum
-    // across many batches would pick up its low tail. So for short tasks,
-    // we use larger batches to reduce this noise. Long tasks don't need
-    // this, and they benefit from having more batches to choose from.
+    // noise (~2ns for 100 samples of a short task). So for short tasks, we use
+    // larger batches to reduce this noise. Long tasks don't need this, and
+    // they benefit from having more batches to choose from.
     var batchSize = 100
     var minNestedBatchAverage: Time? = nil
+    var nestedBatchAverages: [Time] = []
 
-    // The first measurement of a nested task is a single quantized sample,
-    // so don't let it compete with batch averages.
+    // (The first measurement of a nested task is a single quantized sample,
+    // so it doesn't compete with batch averages.)
     var minTime: Time? = hasNestedMeasurement ? nil : firstTime
     var iteration = 1
     while true {
@@ -123,6 +124,15 @@ extension Task {
         let remainingIterationEstimate =
           Int((remainingDuration / averageDuration).rounded(.up))
         batch = max(1, min(batchSize, remainingIterationEstimate))
+        if hasNestedMeasurement {
+          // Don't let nested batches get too short to average out the
+          // quantization of individual samples, even if that means slightly
+          // overshooting `minDuration`. (A batch with only a sample or two of
+          // a short task would just measure a whole number of clock ticks.)
+          let sample = minNestedBatchAverage ?? firstTime
+          batch = max(batch, Timer._minimumNestedBatchSize(
+            forSampleDuration: sample, limit: batchSize))
+        }
       } else if iteration < options.iterations {
         batch = max(1, min(batchSize, options.iterations - iteration))
       } else {
@@ -130,25 +140,25 @@ extension Task {
         break
       }
 
-      let time: Time
       if hasNestedMeasurement {
         let average = Timer._nestedBatchMeasure(iterations: batch, instance)
+        nestedBatchAverages.append(average)
         let best = min(minNestedBatchAverage ?? average, average)
         minNestedBatchAverage = best
         batchSize = Timer._nestedBatchSize(forSampleDuration: best)
-        time = average._subtractingNestedOverhead()
       } else {
-        time = Timer._iteratingMeasure(iterations: batch, instance)
+        let time = Timer._iteratingMeasure(iterations: batch, instance)
+        minTime = min(minTime ?? time, time)
       }
-      minTime = min(minTime ?? time, time)
       iteration += batch
     }
 
     let result: Time
     if hasNestedMeasurement {
       // If we never got to run a full batch, fall back to the first sample.
-      let time = minTime ?? firstTime._subtractingNestedOverhead()
-      result = max(time, Timer._nestedMinimumResult)
+      let average = Timer._lowPercentile(of: nestedBatchAverages) ?? firstTime
+      result = max(
+        average._subtractingNestedOverhead(), Timer._nestedMinimumResult)
     } else {
       result = minTime ?? firstTime
     }
