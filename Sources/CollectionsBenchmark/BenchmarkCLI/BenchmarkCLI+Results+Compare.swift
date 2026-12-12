@@ -102,6 +102,14 @@ extension _BenchmarkCLI.Results {
       """)
     var tableFormat: TableFormat = .text
 
+    @Option(help: """
+      When to color text output (auto|always|never, default: auto). \
+      In 'auto' mode, colors are only used when standard output is a \
+      terminal that supports them, and the NO_COLOR environment variable \
+      is not set.
+      """)
+    var color: ColorMode = .auto
+
     func run() throws {
       let first = try BenchmarkResults.load(from: self.first)
       let second = try BenchmarkResults.load(from: self.second)
@@ -293,9 +301,10 @@ extension _BenchmarkCLI.Results {
             s.fasterDescription,
             s.slowerDescription,
             item.first.taskID.title + (charted ? " (*)" : ""),
-          ])
+          ], style: Self.style(forSpeedup: s.overall))
         }
-        print(table.render(.text, indent: "  "), terminator: "")
+        let colors = color.isEnabled()
+        print(table.render(.text, indent: "  ", colors: colors), terminator: "")
         if anyCharted {
           print("(*) Included in the generated charts.")
         }
@@ -303,7 +312,10 @@ extension _BenchmarkCLI.Results {
           for item in listed {
             print()
             print("\(item.first.taskID.title): \(item.score.typesetDescription)")
-            print(perSizeTable(item, format: .text).render(.text, indent: "  "), terminator: "")
+            print(
+              perSizeTable(item, format: .text)
+                .render(.text, indent: "  ", colors: colors),
+              terminator: "")
           }
         }
       case .csv:
@@ -372,7 +384,7 @@ extension _BenchmarkCLI.Results {
             format.cell(before),
             format.cell(after),
             Self.changeDescription(forSpeedup: speedup),
-          ])
+          ], style: Self.style(forSpeedup: speedup))
         case .csv:
           table.append([
             "\(size.rawValue)",
@@ -510,6 +522,11 @@ extension _BenchmarkCLI.Results.Compare {
       if value < 100 { return String(format: "%.1f×", value) }
       return String(format: "%.0f×", value)
     }
+  }
+
+  /// Green for speedups, red for slowdowns, no style if there was no change.
+  static func style(forSpeedup speedup: Double) -> _TextStyle? {
+    speedup > 1 ? .green : speedup < 1 ? .red : nil
   }
 
   static func result(forSpeedup speedup: Double) -> String {

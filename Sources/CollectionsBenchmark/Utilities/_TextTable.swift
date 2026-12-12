@@ -40,32 +40,44 @@ internal struct _TextTable {
 
   internal var columns: [Column]
   internal var rows: [[String]] = []
+  /// The style of each row, applied when rendering colored text.
+  internal var rowStyles: [_TextStyle?] = []
+  /// The style of the header row, applied when rendering colored text.
+  internal var headerStyle: _TextStyle? = .bold
 
   internal init(_ columns: [Column]) {
     self.columns = columns
   }
 
-  internal mutating func append(_ row: [String]) {
+  internal mutating func append(_ row: [String], style: _TextStyle? = nil) {
     precondition(row.count == columns.count, "Mismatching column count")
     rows.append(row)
+    rowStyles.append(style)
   }
 
-  internal func render(_ format: TableFormat, indent: String = "") -> String {
+  /// Render the table in the given format. If `colors` is true, text output
+  /// includes ANSI escape sequences to apply row styles. (CSV output is
+  /// never colored.)
+  internal func render(
+    _ format: TableFormat,
+    indent: String = "",
+    colors: Bool = false
+  ) -> String {
     switch format {
-    case .text: return _renderText(indent: indent)
+    case .text: return _renderText(indent: indent, colors: colors)
     case .csv: return _renderCSV()
     }
   }
 
-  internal func _renderText(indent: String) -> String {
+  internal func _renderText(indent: String, colors: Bool) -> String {
     var widths = columns.map { $0.title.count }
     for row in rows {
       for (i, cell) in row.enumerated() {
         widths[i] = Swift.max(widths[i], cell.count)
       }
     }
-    func line(_ cells: [String]) -> String {
-      var result = indent
+    func line(_ cells: [String], style: _TextStyle?) -> String {
+      var result = ""
       for (i, cell) in cells.enumerated() {
         let padding = String(repeating: " ", count: widths[i] - cell.count)
         let isLast = (i == cells.count - 1)
@@ -75,11 +87,16 @@ internal struct _TextTable {
         }
         if !isLast { result += "  " }
       }
-      return result + "\n"
+      // Apply styles after padding, so escape sequences don't affect the
+      // column alignment.
+      if colors, let style {
+        result = style.apply(to: result)
+      }
+      return indent + result + "\n"
     }
-    var result = line(columns.map { $0.title })
-    for row in rows {
-      result += line(row)
+    var result = line(columns.map { $0.title }, style: headerStyle)
+    for (row, style) in zip(rows, rowStyles) {
+      result += line(row, style: style)
     }
     return result
   }
