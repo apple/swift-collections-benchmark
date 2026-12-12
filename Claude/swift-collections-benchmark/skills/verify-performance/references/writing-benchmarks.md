@@ -132,6 +132,19 @@ Rules for `timer.measure`: call it at most once per body invocation, and either 
 
 Copy-on-write types: `var copy = capturedValue` followed by a mutation triggers a full copy inside the timed region. That's usually *not* what you want to measure. Build the copy before `timer.measure`, and force the uniqueness copy there too (for example, with a trivial mutation) if necessary.
 
+### Bulk vs. nested timing: they measure slightly different things
+
+Whether a task calls `timer.measure` changes *how* it's timed, and therefore what the result means. This is most visible for very short operations:
+
+- **Bulk timing** (`addSimple`, or `add` without `timer.measure`): the package reads the clock once around a batch of up to 100 back-to-back calls of the body, and divides by the number of calls. The cost of reading the clock is spread across the batch, so it's negligible (about 0.4 ns per call on an M1 Pro). But consecutive calls can overlap in the processor, which executes independent instructions out of order. So for operations of a few nanoseconds, the result is closer to the *throughput* of back-to-back calls than to the time one call takes on its own. For example, a ~12 ns chain of dependent arithmetic measured ~4 ns per call when called back to back.
+- **Nested timing** (`timer.measure`): every call is timed individually, with barriers that keep the timed code from overlapping with the code around it, so the result is the time of one *isolated* run. Each measurement includes a fixed overhead for reading the clock (about 40 ns on an M1 Pro), which the package calibrates and subtracts. The clock only ticks every ~42 ns on Apple silicon, so the package averages many runs to measure shorter durations.
+
+Consequences:
+- **Below ~10 ns, nested timing can't resolve differences.** Results there are dominated by the overhead and clock resolution: they read a few nanoseconds low, and anything that would come out below 1 ns is reported as 1 ns.
+- **For longer operations, nested results read slightly higher than bulk results** for the same code: about 10–20 ns in our tests (about 1–2% at microsecond scale), because each run is measured in isolation.
+- **Compare like with like.** Before/after comparisons of the same task are fine, since both sides are timed the same way. But don't compare a bulk task's numbers to a nested task's numbers, and don't compare nested results from package versions before these timing changes with newer ones.
+- **Keep timed regions long.** If you need `timer.measure` (for example, for per-repetition setup) and the operation is short, time many operations in one `timer.measure` block, so that the timed region lasts at least a microsecond or so. Then the overhead and resolution of the clock don't matter. (The append example above does this: it times a whole loop of appends, not a single one.)
+
 ## Defeating the optimizer
 
 Release builds aggressively remove unused work. Results that are suspiciously fast or flat usually mean the work was eliminated.
