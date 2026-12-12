@@ -79,7 +79,8 @@ extension Task {
     // For tasks with a nested measurement, we must read the clock around
     // each individual run. Individual samples are quantized to the clock's
     // resolution (~42ns on Apple silicon), and they include the overhead of
-    // `Timer.measure` itself (~20ns). Taking the minimum of such samples
+    // `Timer.measure` itself (~40ns on an M1 Pro, mostly reading the clock and
+    // the barriers around it). Taking the minimum of such samples
     // would systematically underestimate short tasks (by up to a few ticks),
     // so instead we average samples within each batch (which averages out
     // the quantization error), take a low percentile of the batch averages

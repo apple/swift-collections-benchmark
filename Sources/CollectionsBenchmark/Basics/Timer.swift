@@ -9,6 +9,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+internal import _CollectionsBenchmarkShims
+
 public struct Timer {
   internal var _expectNested: Bool? = nil
   public var elapsedTime: Time? = nil {
@@ -53,17 +55,34 @@ public struct Timer {
   /// nested measurements.
   ///
   /// Each individual sample is quantized to the clock resolution; averaging
-  /// many samples averages out the quantization error.
+  /// many samples averages out the quantization error, as long as samples
+  /// start at random points relative to the clock's ticks. A loop with a
+  /// very stable period can violate this by settling into a fixed phase
+  /// relationship with the clock: then the quantization errors add up instead
+  /// of canceling out, skewing entire batches by several nanoseconds. (The
+  /// barriers in `measure` make the loop period very stable, so this is a
+  /// real risk.) To prevent it, we wait a short, random amount of time between
+  /// samples.
   internal static func _nestedBatchMeasure(
     iterations: Int,
     _ body: (inout Timer) -> Void
   ) -> Time {
     precondition(iterations > 0)
+    var rng = _XorShiftGenerator()
     var total = Duration.zero
     for _ in 0 ..< iterations {
       total += _nestedMeasure(body).duration
+      _randomDelay(Int(truncatingIfNeeded: rng.next() & 7))
     }
     return Time(total / iterations)
+  }
+
+  /// Wait a short time by making `count` opaque function calls. (Each takes
+  /// a few nanoseconds.)
+  @inline(never)
+  internal static func _randomDelay(_ count: Int) {
+    var i = 0
+    while i < count { i = identity(i) &+ 1 }
   }
 
   /// The maximum number of nested samples to average in a single batch.
@@ -99,8 +118,9 @@ public struct Timer {
 
   /// The overhead of a nested `Timer.measure` call, i.e., the time it reports
   /// for an empty closure. This mostly consists of the cost of reading the
-  /// clock. It is calibrated once per process, using the same method that we
-  /// use to measure tasks: the low percentile of batch averages.
+  /// clock and the barriers around it. It is calibrated once per process,
+  /// using the same method that we use to measure tasks: the low percentile
+  /// of batch averages.
   internal static let _nestedOverhead: Time = {
     let body: (inout Timer) -> Void = { timer in timer.measure {} }
     let averages = (0 ..< 200).map { _ in
@@ -154,12 +174,24 @@ public struct Timer {
     return Time(elapsed.duration / iterations)
   }
   
+  /// Measure the time it takes to execute `body`.
+  ///
+  /// The clock reads are each preceded by a barrier that waits for all
+  /// earlier instructions to complete. Without them, the processor could
+  /// start executing `body` while untimed code before it is still running
+  /// (hiding up to ~10ns of its duration in our tests), or read the clock at
+  /// the end before `body` has finished. (There is deliberately no barrier
+  /// right after the first clock read: that would make `body` start from an
+  /// empty pipeline, inflating results by ~14ns in our tests, in a way that
+  /// calibrating for an empty `body` does not cancel out.)
   @inline(never)
   public mutating func measure(_ body: () -> Void) {
     precondition(_expectNested != false,
                  "Inconsistent timer use: Unexpected call to Timer.measure")
+    _collectionsBenchmarkTimingBarrier()
     let start = Tick.now
     body()
+    _collectionsBenchmarkTimingBarrier()
     let end = Tick.now
     elapsedTime = end.elapsedTime(since: start)
     _expectNested = false
@@ -171,6 +203,29 @@ extension Time {
   /// `Timer.measure` call. The result may be zero or negative.
   internal func _subtractingNestedOverhead() -> Time {
     Time(duration - Timer._nestedOverhead.duration)
+  }
+}
+
+/// A small, fast pseudo-random number generator (xorshift64), used to pick
+/// delays between nested measurements. It doesn't need to be high quality,
+/// just cheap and unpredictable enough to randomize timing.
+internal struct _XorShiftGenerator: RandomNumberGenerator {
+  private var state: UInt64
+
+  init() {
+    var seed: UInt64 = 0
+    while seed == 0 {  // xorshift gets stuck at zero
+      var system = SystemRandomNumberGenerator()
+      seed = system.next()
+    }
+    state = seed
+  }
+
+  mutating func next() -> UInt64 {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    return state
   }
 }
 
