@@ -69,52 +69,45 @@ extension Task {
     // we go.
 
     let (firstTime, hasNestedMeasurement) = Timer._measureFirst(instance)
-    
-    if hasNestedMeasurement {
-      // We can't do iterating measurements. Loop over individual
-      // measurements until we satisfy requirements.
-      //
-      // Note: Getting the current time in every iteration adds some
-      // overhead that slows such tests down a little bit (by 10ns or so
-      // for an empty task).
-      //
-      // Like the bulk path below, keep going until we have both collected
-      // at least `options.iterations` samples (including the first one) and
-      // spent at least `minDuration` of wall clock time, unless we run past
-      // `maxDuration`. (The wall clock time includes any setup code
-      // outside the nested measurement, matching the bulk path.)
-      var minTime = firstTime
-      var iteration = 1
-      repeat {
-        let wallClockDuration = Time.since(wallClockStart)
-        if wallClockDuration > maxDuration { break }
-        if
-          iteration >= options.iterations,
-          wallClockDuration >= minDuration
-        {
-          break
-        }
-        let time = Timer._nestedMeasure(instance)
-        minTime = min(minTime, time)
-        iteration += 1
-      } while true
 
-      _debug("nested, iterations: \(iteration), result: \(minTime)")
-      return minTime
-    }
-
-    // We need to measure the entire duration of the task. This allows us
-    // to run the task multiple times before stopping to look at the time,
-    // which can lead to more precise measurements.
-
+    // Run the task in batches, and report the lowest per-iteration average
+    // across all batches.
+    //
+    // For tasks without a nested measurement, we time each batch as a whole,
+    // which amortizes the cost of reading the clock across the batch.
+    //
+    // For tasks with a nested measurement, we must read the clock around
+    // each individual run. Individual samples are quantized to the clock's
+    // resolution (~42ns on Apple silicon), and they include the overhead of
+    // `Timer.measure` itself (~20ns). Taking the minimum of such samples
+    // would systematically underestimate short tasks (by up to a few ticks),
+    // so instead we average samples within each batch (which averages out
+    // the quantization error), subtract the calibrated overhead of an
+    // empty nested measurement, and take the minimum across batches.
+    //
     // Don't run the task more than `batchSize` number of times before
     // stopping to collect statistics. Batching iterations like this reduces
     // the chance that outlier runs will corrupt the results.
     // (Inconvenient context switches can add delays that can sometimes
     // take orders of magnitude longer than the task itself.)
-    let batchSize = 100
+    //
+    // Keep going until we have both collected at least `options.iterations`
+    // samples (including the first one) and spent at least `minDuration` of
+    // wall clock time, unless we run past `maxDuration`. (The wall clock time
+    // includes any setup code outside nested measurements.)
+    //
+    // Nested measurements adjust their batch size based on the duration of
+    // the task: the average of a batch of quantized samples still has some
+    // noise (~2ns for 100 samples of a short task), and taking the minimum
+    // across many batches would pick up its low tail. So for short tasks,
+    // we use larger batches to reduce this noise. Long tasks don't need
+    // this, and they benefit from having more batches to choose from.
+    var batchSize = 100
+    var minNestedBatchAverage: Time? = nil
 
-    var minTime = firstTime
+    // The first measurement of a nested task is a single quantized sample,
+    // so don't let it compete with batch averages.
+    var minTime: Time? = hasNestedMeasurement ? nil : firstTime
     var iteration = 1
     while true {
       let wallClockDuration = Time.since(wallClockStart)
@@ -137,12 +130,32 @@ extension Task {
         break
       }
 
-      let time = Timer._iteratingMeasure(iterations: batch, instance)
-      minTime = min(minTime, time)
+      let time: Time
+      if hasNestedMeasurement {
+        let average = Timer._nestedBatchMeasure(iterations: batch, instance)
+        let best = min(minNestedBatchAverage ?? average, average)
+        minNestedBatchAverage = best
+        batchSize = Timer._nestedBatchSize(forSampleDuration: best)
+        time = average._subtractingNestedOverhead()
+      } else {
+        time = Timer._iteratingMeasure(iterations: batch, instance)
+      }
+      minTime = min(minTime ?? time, time)
       iteration += batch
     }
 
-    _debug("direct, iterations: \(iteration), result: \(minTime)")
-    return minTime
+    let result: Time
+    if hasNestedMeasurement {
+      // If we never got to run a full batch, fall back to the first sample.
+      let time = minTime ?? firstTime._subtractingNestedOverhead()
+      result = max(time, Timer._nestedMinimumResult)
+    } else {
+      result = minTime ?? firstTime
+    }
+    _debug("""
+      \(hasNestedMeasurement ? "nested" : "direct"), \
+      iterations: \(iteration), result: \(result)
+      """)
+    return result
   }
 }
