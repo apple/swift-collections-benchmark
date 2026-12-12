@@ -85,9 +85,7 @@ extension _BenchmarkCLI.Library {
       }
 
       if multifile {
-        guard output._isDirectory else {
-          throw Benchmark.Error("Multifile output must be a directory: \(output)")
-        }
+        try output._createDirectoryIfNeeded()
         let output = URL(output, isDirectory: true)
 
         print("Generating images:")
