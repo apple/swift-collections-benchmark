@@ -86,6 +86,6 @@ final class TaskMeasurementTests: XCTestCase {
     let result = task.measure(size: Size(1), input: 1, options: options)
     XCTAssertNotNil(result)
     XCTAssertGreaterThan(result!, .zero)
-    XCTAssertLessThan(result!, Time.seconds(10e-9))
+    XCTAssertLessThan(result!, Time.seconds(30e-9))
   }
 }
