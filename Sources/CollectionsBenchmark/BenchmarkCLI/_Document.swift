@@ -104,6 +104,19 @@ internal struct _Document {
   mutating func run(benchmark: Benchmark, options: Benchmark.Options) throws {
     let tasks = try options.resolveTasks(from: benchmark)
     let sizes = try options.resolveSizes()
+
+    if options._isCycleProcess {
+      // We're running a single cycle on behalf of a parent process, which
+      // has already printed everything else.
+      _applyMode(sizes: sizes, options: options)
+      _registerLinks(benchmark: benchmark, options: options)
+      _ = _prepareSchedulingForMeasurements()
+      try _collectData(benchmark: benchmark, options: options)
+      return
+    }
+
+    let isolate = options._isolateCycles && _CycleProcesses.isSupported
+
     print("""
       Running \(tasks.count) tasks \
       on \(sizes.count) sizes \
@@ -123,18 +136,15 @@ internal struct _Document {
       print("Appending to existing data (if any) for these tasks/sizes.")
     case .replace:
       print("Discarding existing data (if any) for these tasks/sizes.")
-      results.clear(sizes: sizes, from: options.tasks)
     case .replaceAll:
       print("Discarding all existing data.")
-      results.clear()
     }
-
-    // Register links to tasks if needed.
-    if let sourceURL = options.sourceURL.flatMap({ URL(string: $0) }) {
-      for id in options.tasks {
-        let task = benchmark.task(named: id.title)!
-        _results.add(TaskResults(id: id, link: task._sourceLink(base: sourceURL)))
-      }
+    if isolate {
+      print("Running each cycle in a separate process.")
+    } else {
+      // (With isolated cycles, the first child process does this.)
+      _applyMode(sizes: sizes, options: options)
+      _registerLinks(benchmark: benchmark, options: options)
     }
 
     print()
@@ -143,6 +153,7 @@ internal struct _Document {
     print()
     #endif
 
+    // (Child processes inherit the effects of this, where applicable.)
     let schedulingMessages = _prepareSchedulingForMeasurements()
     for (message, isWarning) in schedulingMessages {
       if isWarning {
@@ -157,6 +168,42 @@ internal struct _Document {
 
     print("Collecting data:")
     let start = Tick.now
+    if isolate {
+      try _CycleProcesses.run(cycles: options.cycles, firstMode: mode)
+    } else {
+      try _collectData(benchmark: benchmark, options: options)
+    }
+    // FIXME: Report memory usage stats, user/sys/wallclock time
+    print("Finished in \(Tick.now.elapsedTime(since: start))")
+  }
+
+  /// Discard existing data as requested by `mode`.
+  mutating func _applyMode(sizes: [Size], options: Benchmark.Options) {
+    switch mode {
+    case .append:
+      break
+    case .replace:
+      results.clear(sizes: sizes, from: options.tasks)
+    case .replaceAll:
+      results.clear()
+    }
+  }
+
+  /// Register links to tasks if needed.
+  mutating func _registerLinks(benchmark: Benchmark, options: Benchmark.Options) {
+    guard let sourceURL = options.sourceURL.flatMap({ URL(string: $0) }) else { return }
+    for id in options.tasks {
+      let task = benchmark.task(named: id.title)!
+      _results.add(TaskResults(id: id, link: task._sourceLink(base: sourceURL)))
+    }
+  }
+
+  /// Run the benchmark in this process, printing a line of progress for
+  /// each cycle, and saving results as we go.
+  mutating func _collectData(
+    benchmark: Benchmark,
+    options: Benchmark.Options
+  ) throws {
     var needDot = false
     try benchmark.run(options: options) { event in
       switch event {
@@ -184,8 +231,6 @@ internal struct _Document {
         try saveIfNeeded()
       }
     }
-    // FIXME: Report memory usage stats, user/sys/wallclock time
-    print("Finished in \(Tick.now.elapsedTime(since: start))")
   }
 
   mutating func merge(results: BenchmarkResults, mode: Mode) {
