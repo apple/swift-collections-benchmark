@@ -10,6 +10,23 @@
 //===----------------------------------------------------------------------===//
 
 extension Benchmark {
+  /// The number of different inputs to generate for measuring tasks at
+  /// `size`, unless overridden by `Options.inputPoolSize`.
+  ///
+  /// Running a task repeatedly on the same input lets the processor's branch
+  /// predictors memorize the sequence of branches it takes. In our tests on
+  /// an M1 Pro, this made code with data-dependent branches (e.g., sorting)
+  /// look up to 1.5–1.7× faster at sizes between ~16 and ~4k, and it took
+  /// dozens to hundreds of different inputs to defeat this. At larger sizes,
+  /// the sequences are too long to memorize, so a single input is enough.
+  ///
+  /// We aim for about 256k elements' worth of inputs in total (~2MB for
+  /// arrays of integers), with at most 512 inputs.
+  internal static func _automaticInputPoolSize(for size: Size) -> Int {
+    let budget = 256 * 1024
+    return Swift.max(1, Swift.min(512, budget / Swift.max(1, size.rawValue)))
+  }
+
   public func measureOneCycle(
     tasks: [AnyTask],
     sizes: [Size],
@@ -27,17 +44,18 @@ extension Benchmark {
       let sizeStart = Tick.now
       try delegate(.startSize(tasks: taskTitles, size: size))
 
-      var inputs: [_TypeBox: Any] = [:]
+      var inputs: [_TypeBox: [Any]] = [:]
+      let poolSize = options.inputPoolSize ?? Self._automaticInputPoolSize(for: size)
 
       for task in tasks {
         if let max = maxSizes[task.title], max < size { continue }
 
-        let input = inputs._cachedValue(for: _TypeBox(task.inputType)) { type in
-          _inputGenerators[type]!(size.rawValue)
+        let pool = inputs._cachedValue(for: _TypeBox(task.inputType)) { type in
+          (0 ..< poolSize).map { _ in _inputGenerators[type]!(size.rawValue) }
         }
 
         try delegate(.startTask(task: task.id, size: size))
-        if let time = task.measure(size: size, input: input, options: options) {
+        if let time = task._measure(size: size, inputs: pool, options: options) {
           try delegate(.stopTask(task: task.id, size: size, time: time))
           // If we have exceeded the cutoff, then don't try running the task at
           // this size or larger ever again.

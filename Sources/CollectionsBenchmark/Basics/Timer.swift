@@ -85,6 +85,94 @@ public struct Timer {
     while i < count { i = identity(i) &+ 1 }
   }
 
+  /// A set of task instances (prepared for different inputs) to run in
+  /// rotation, and the index of the next one to run.
+  internal struct _Rotation {
+    let instances: [(inout Timer) -> Void]
+    var next: Int
+
+    init(_ instances: [(inout Timer) -> Void], next: Int = 0) {
+      precondition(!instances.isEmpty)
+      self.instances = instances
+      self.next = next % instances.count
+    }
+  }
+
+  /// Run the instances in `rotation` `iterations` times in total (each one
+  /// after the other, wrapping around), and return the average time per run,
+  /// measured for the batch as a whole.
+  internal static func _iteratingMeasure(
+    iterations: Int,
+    _ rotation: inout _Rotation
+  ) -> Time {
+    if rotation.instances.count == 1 {
+      return _iteratingMeasure(iterations: iterations, rotation.instances[0])
+    }
+    precondition(iterations > 0)
+    var timer = Timer(_expectNested: false)
+    let count = rotation.instances.count
+    var next = rotation.next
+    let elapsed = rotation.instances.withUnsafeBufferPointer { instances in
+      let start = Tick.now
+      for _ in 0 ..< iterations {
+        instances[next](&timer)
+        next += 1
+        if next == count { next = 0 }
+      }
+      let end = Tick.now
+      return end.elapsedTime(since: start)
+    }
+    rotation.next = next
+    return Time(elapsed._orIfZero(Tick.resolution).duration / iterations)
+  }
+
+  /// The extra time per run that rotating through several instances adds
+  /// to bulk measurements, compared to repeatedly running a single one.
+  ///
+  /// Calling a closure loaded from an array costs a few nanoseconds more than
+  /// calling one held in a local (~3–4ns on an M1 Pro, likely due to
+  /// reference counting); we found no way to avoid this in Swift. It adds up
+  /// for cheap tasks, so we calibrate it once per process (with empty
+  /// instances, in alternating batches with a single one) and subtract it
+  /// from bulk measurements that rotate. (For expensive tasks, it is lost
+  /// in the noise.)
+  internal static let _rotationOverhead: Time = {
+    let instances: [(inout Timer) -> Void] = (0 ..< 64).map { i in
+      let input = [i]
+      return { _ in blackHole(input.count) }
+    }
+    var rotating = _Rotation(instances)
+    var single = _Rotation([instances[0]])
+    var bestRotating = Time.eternity
+    var bestSingle = Time.eternity
+    for _ in 0 ..< 200 {
+      bestRotating = min(bestRotating, _iteratingMeasure(iterations: 1000, &rotating))
+      bestSingle = min(bestSingle, _iteratingMeasure(iterations: 1000, &single))
+    }
+    let overhead = Time(Swift.max(.zero, bestRotating.duration - bestSingle.duration))
+    _debug("Calibrated rotation overhead: \(overhead)")
+    return overhead
+  }()
+
+  /// Like `_nestedBatchMeasure(iterations:_:)`, but rotating through the
+  /// instances in `rotation`.
+  internal static func _nestedBatchMeasure(
+    iterations: Int,
+    _ rotation: inout _Rotation
+  ) -> Time {
+    precondition(iterations > 0)
+    var rng = _XorShiftGenerator()
+    var total = Duration.zero
+    let count = rotation.instances.count
+    for _ in 0 ..< iterations {
+      total += _nestedMeasure(rotation.instances[rotation.next]).duration
+      rotation.next += 1
+      if rotation.next == count { rotation.next = 0 }
+      _randomDelay(Int(truncatingIfNeeded: rng.next() & 7))
+    }
+    return Time(total / iterations)
+  }
+
   /// The maximum number of nested samples to average in a single batch.
   internal static let _nestedBatchSize = 1000
 
