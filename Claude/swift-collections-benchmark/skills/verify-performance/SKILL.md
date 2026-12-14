@@ -1,6 +1,6 @@
 ---
 name: verify-performance
-description: Verify whether a code change to Swift code actually makes it faster (or slower), using the swift-collections-benchmark package (`import CollectionsBenchmark`). Use when the user wants to measure, benchmark, or confirm a performance improvement or regression; compare before/after timings of a data structure or algorithm across input sizes; write CollectionsBenchmark benchmark tasks; or interpret `results compare` output and benchmark charts.
+description: Verify whether a code change to Swift code actually makes it faster (or slower), using the swift-collections-benchmark package (`import CollectionsBenchmark`). Designed for runtime optimizations of code whose performance has a single degree of freedom, the size of its working set (typically data structures and algorithms). Use when the user wants to measure, benchmark, or confirm a performance improvement or regression; compare before/after timings of a data structure or algorithm across input sizes; write CollectionsBenchmark benchmark tasks; or interpret `results compare` output and benchmark charts.
 ---
 
 # Verifying performance changes with CollectionsBenchmark
@@ -8,6 +8,13 @@ description: Verify whether a code change to Swift code actually makes it faster
 The goal is an **honest, reproducible answer** to "did this change make the code faster, and where?" Not a number that just happens to support the change. Treat every result as suspect until you've controlled for noise, and report regressions as plainly as improvements.
 
 CollectionsBenchmark measures each *task* (a titled benchmark closure) across many *input sizes* (1 to 1M by default). It records the elapsed times in a JSON results file, and its `results compare` command summarizes the difference between two results files. Because it covers a whole size range, it shows *where* a change helps or hurts (small vs. large inputs, cache-size boundaries), not just a single average.
+
+## Scope
+
+CollectionsBenchmark is designed to validate **runtime optimizations** (changes in elapsed time) of code with a **single degree of freedom**, which is expected to be **the size of its working set**. A task takes a size *n*, operates on a working set of that size (a collection of *n* elements, *n* items to sort, and so on), and the results show how its running time varies with *n*. This fits data structures and algorithms well.
+
+- If the code's performance also depends on **other parameters** (element type, key length, hit/miss ratio, load factor, and so on), don't try to sweep them. Fix each one to a representative value within a task, name that value in the task title (for example, `lookups, 50% hits`), and add a separate task for each value that matters. Never encode another parameter as the size: results across sizes are only meaningful if the size is the working set.
+- If the question is **not about elapsed time as a function of working-set size**, this package is the wrong tool. Examples: memory footprint or allocation counts, latency distributions and tail latencies, throughput under concurrency, launch time, end-to-end app performance. Say so, and suggest a better fit instead, such as Instruments / `xctrace` or a purpose-built harness, rather than forcing it into this workflow.
 
 Reference files (read when needed):
 - `references/writing-benchmarks.md`: how to define tasks correctly (the API, inputs, timing setup, pitfalls).
@@ -21,6 +28,7 @@ Before touching anything, establish:
 - **What changed**: which functions or types, and the commit/branch/working-tree state that contains the change.
 - **Baseline**: the git ref to compare against. If the change is uncommitted, the baseline is `HEAD`. If it's on a branch, it's usually the merge base with the main branch (`git merge-base HEAD main`).
 - **What should get faster**: the operations, and roughly which input sizes matter. Also note what *might* get slower (other operations on the same type, small sizes, memory-heavy cases). You should measure those too.
+- **Whether it fits**: check that the claim is about elapsed time, and that the relevant code has a natural working-set size to vary (see [Scope](#scope)). If not, tell the user before going further.
 
 ### 2. Find or create a benchmark executable
 

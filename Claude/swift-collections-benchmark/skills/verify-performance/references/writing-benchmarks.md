@@ -39,7 +39,7 @@ let package = Package(
 )
 ```
 
-Match the package's existing `swift-tools-version` and platform requirements. The package identity for a path dependency is the directory name of the parent package, so adjust `package:` accordingly.
+Match the package's existing `swift-tools-version` and platform requirements. (Note that newer versions of swift-collections-benchmark require a Swift 6.2 or later toolchain to build, whatever the tools version of the benchmark package. Check `swift --version` if resolution or building fails.) The package identity for a path dependency is the directory name of the parent package, so adjust `package:` accordingly.
 
 Benchmarks can only call the **public** API of the library under test (`@testable import` requires building with testing enabled, which is normally only done for debug builds). If the change is to an internal function, benchmark it through the public operations that use it.
 
@@ -65,7 +65,9 @@ benchmark.main()
 
 ## Inputs
 
-Each task declares an input *type*. For every size, the framework generates one input value per type and shares it among all tasks with that input type. Built-in generators:
+**Make the size the working set.** The package varies a single parameter, the size *n*, and results are only meaningful if *n* is the size of the data the code under test works on: the number of elements in the collection, the number of items to sort, and so on. Choose input types and task bodies so that this holds. For example, to benchmark lookups in a set, build a set of *n* elements and look up *n* (or a fixed fraction of *n*) keys. Don't build a fixed-size set and vary the number of lookups. If the code has other parameters that affect performance, fix each one to a representative value per task and put it in the task title, instead of encoding it as the size.
+
+Each task declares an input *type*. For every size, the framework generates input values for each type (newer versions generate a pool of several; see below) and shares them among all tasks with that input type. Built-in generators:
 
 | Input type | Generated value for size *n* |
 | --- | --- |
