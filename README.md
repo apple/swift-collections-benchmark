@@ -87,10 +87,12 @@ To use this package in a SwiftPM project, add the following line to the dependen
 .package(url: "https://github.com/apple/swift-collections-benchmark", from: "0.0.4"),
 ```
 
+This package requires a Swift 6.2 or later toolchain.
+
 In the typical case, you'll want to set up a standalone executable target that is dedicated to benchmarking:
 
 ```swift
-// swift-tools-version:6.1
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
