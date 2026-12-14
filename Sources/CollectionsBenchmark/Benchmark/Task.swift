@@ -47,13 +47,36 @@ extension Task {
     input: Input,
     options: Benchmark.Options
   ) -> Time? {
+    _measure(size: size, inputs: [input], options: options)
+  }
+
+  /// Measure this task at `size`, rotating through instances of it prepared
+  /// for each of `inputs`, so that repeated runs don't keep processing the
+  /// same input. (See `Benchmark._automaticInputPoolSize(for:)` for why.)
+  ///
+  /// Each instance is prepared by calling `body` with one of the inputs. We
+  /// stop preparing more instances once preparation has taken at least
+  /// `options.minimumDuration`, so that tasks with expensive setup code don't
+  /// take too long.
+  internal func _measure(
+    size: Size,
+    inputs: [Input],
+    options: Benchmark.Options
+  ) -> Time? {
+    precondition(!inputs.isEmpty)
     if let maxSize = self.maxSize, size.rawValue > maxSize {
       _debug("Ignoring '\(title)' at size \(size)")
       return nil
     }
-    guard let instance = self.body(input) else {
-      _debug("Ignoring '\(title)' at size \(size)")
-      return nil
+    var instances: [Benchmark.TaskBody] = []
+    let setupStart = Tick.now
+    for input in inputs {
+      guard let instance = self.body(input) else {
+        _debug("Ignoring '\(title)' at size \(size)")
+        return nil
+      }
+      instances.append(instance)
+      if Time.since(setupStart) >= options.minimumDuration { break }
     }
 
     let minDuration = options.minimumDuration
@@ -68,7 +91,8 @@ extension Task {
     // we run short tasks multiple times, and we adjust iteration counts as
     // we go.
 
-    let (firstTime, hasNestedMeasurement) = Timer._measureFirst(instance)
+    let (firstTime, hasNestedMeasurement) = Timer._measureFirst(instances[0])
+    var rotation = Timer._Rotation(instances, next: 1)
 
     // Run the task in batches, and report the lowest per-iteration average
     // across all batches.
@@ -142,13 +166,19 @@ extension Task {
       }
 
       if hasNestedMeasurement {
-        let average = Timer._nestedBatchMeasure(iterations: batch, instance)
+        let average = Timer._nestedBatchMeasure(iterations: batch, &rotation)
         nestedBatchAverages.append(average)
         let best = min(minNestedBatchAverage ?? average, average)
         minNestedBatchAverage = best
         batchSize = Timer._nestedBatchSize(forSampleDuration: best)
       } else {
-        let time = Timer._iteratingMeasure(iterations: batch, instance)
+        var time = Timer._iteratingMeasure(iterations: batch, &rotation)
+        if instances.count > 1 {
+          // Compensate for the cost of rotating through instances.
+          time = Swift.max(
+            Time(time.duration - Timer._rotationOverhead.duration),
+            Time.picosecond)
+        }
         minTime = min(minTime ?? time, time)
       }
       iteration += batch

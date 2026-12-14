@@ -49,6 +49,16 @@ public struct AnyTask {
     _box.measure(size: size, input: input, options: options)
   }
 
+  /// Measure the task, rotating through instances prepared for each of
+  /// `inputs`. (See `Task._measure(size:inputs:options:)`.)
+  internal func _measure(
+    size: Size,
+    inputs: [Any],
+    options: Benchmark.Options
+  ) -> Time? {
+    _box._measure(size: size, inputs: inputs, options: options)
+  }
+
   internal func withLabel(_ label: String) -> AnyTask {
     AnyTask(_box: _box, label: label)
   }
@@ -79,6 +89,14 @@ internal class _AnyTask {
   func measure(
     size: Size,
     input: Any,
+    options: Benchmark.Options
+  ) -> Time? {
+    fatalError("Not implemented")
+  }
+
+  func _measure(
+    size: Size,
+    inputs: [Any],
     options: Benchmark.Options
   ) -> Time? {
     fatalError("Not implemented")
@@ -117,5 +135,20 @@ internal class _ConcreteTask<Input>: _AnyTask {
         "Unexpected input; expected \(Input.self), actual \(type(of: input))")
     }
     return _task.measure(size: size, input: input_, options: options)
+  }
+
+  override func _measure(
+    size: Size,
+    inputs: [Any],
+    options: Benchmark.Options
+  ) -> Time? {
+    let inputs_ = inputs.map { input -> Input in
+      guard let input_ = input as? Input else {
+        preconditionFailure(
+          "Unexpected input; expected \(Input.self), actual \(type(of: input))")
+      }
+      return input_
+    }
+    return _task._measure(size: size, inputs: inputs_, options: options)
   }
 }
