@@ -51,6 +51,14 @@ extension Benchmark {
     /// data-dependent branches look much faster than it is.
     public var inputPoolSize: Int?
 
+    /// Whether the command-line tool should run each cycle in a separate
+    /// process. (Only used by the command-line interface.)
+    internal var _isolateCycles = false
+
+    /// True in child processes that run a single cycle on behalf of a parent
+    /// running with `_isolateCycles`.
+    internal var _isCycleProcess = false
+
     /// The URL for the root of the source tree.
     ///
     /// If this is non-nil, then the source location of each task will be saved
@@ -81,6 +89,8 @@ extension Benchmark {
       self.maximumDuration = options.maximumDuration
       self.amortizedCutoff = options.disableCutoff ? nil : options.amortizedCutoff
       self.inputPoolSize = try Self._parseInputPoolSize(options.inputPool)
+      self._isolateCycles = options.isolateCycles
+      self._isCycleProcess = options.isCycleProcess
       if let sourceURL = options.sourceURL {
         self.sourceURL = sourceURL
       }
@@ -216,6 +226,23 @@ extension Benchmark.Options {
       input, as in previous versions.
       """)
     public var inputPool: String = "auto"
+
+    @Flag(
+      inversion: .prefixedNo,
+      help: """
+        Run each cycle in a separate process (default: on, where supported). \
+        Some sources of variation are fixed for the lifetime of a process \
+        (such as the random seed of hashed collections, memory layout, and \
+        timer calibration), so they only show up as differences between \
+        separate runs. Running each cycle in a new process makes them vary \
+        between cycles, where results comparisons can account for them.
+        """)
+    public var isolateCycles = true
+
+    /// Set in the child processes started by `--isolate-cycles`, each of
+    /// which runs a single cycle.
+    @Flag(name: .customLong("cycle-process"), help: .hidden)
+    var isCycleProcess = false
 
     @Option(help: "The base URL to project sources. This is used to set links to the source of each task in the generated results. (default: none)")
     var sourceURL: String?

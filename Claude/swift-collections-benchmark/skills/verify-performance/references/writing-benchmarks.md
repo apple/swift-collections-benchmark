@@ -86,6 +86,8 @@ Inputs are random, but shared between tasks within a run. Across separate runs (
 
 In newer versions, each task/size measurement rotates through a **pool of different inputs** instead of reusing a single one (`run --input-pool`, default `auto`: up to 512 inputs at small sizes, down to a single input from 256k up). Repeatedly processing the same input lets the processor's branch predictors memorize it: in tests on an M1 Pro, this made sorting and other code with data-dependent branches look ~1.3–1.7× faster at sizes between ~16 and ~4k. The flip side is that inputs are now warm rather than hot in the cache, which makes very cheap, branch-free loops (like summing an array) look up to ~1.8× slower at those sizes. Use `--input-pool 1` if you specifically want to measure the hot, memorized case, and never compare results collected with different input pool settings.
 
+Newer versions also run each cycle in a separate process by default (`run --isolate-cycles`), so that per-process variation such as the random seed of hashed collections shows up as noise between cycles. So don't rely on global state (caches, counters, lazily initialized data) persisting from one cycle to the next.
+
 ## `addSimple` vs. `add`
 
 `addSimple(title:input:) { input in ... }` times the entire closure. Use it when the whole closure *is* the operation being measured.
