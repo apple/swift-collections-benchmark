@@ -34,6 +34,7 @@ Measures the selected tasks and **appends** the measurements to the JSON results
 | `--max-duration <time>` | none | Stop repeating each measurement after this long. |
 | `--amortized-cutoff <time>` | 10µs | Stop measuring a task at larger sizes once its per-element time exceeds this (only after 1s of absolute time). |
 | `--disable-cutoff` | | Disable the cutoff. Beware of quadratic tasks. |
+| `--input-pool auto\|<n>` | auto | Number of different inputs to rotate through per task/size measurement (newer versions). `auto` uses up to 512 at small sizes and 1 from 256k up, so branch predictors can't memorize the input. `1` reuses a single input, as older versions did. Don't compare results collected with different settings. |
 | `--mode append\|replace\|replace-all` | append | How to treat existing data in the output file. |
 | `--label <label>` | none | Tag all task IDs with a label (lets several variants coexist in one file). |
 | `-n`, `--dry-run` | | Print the selected tasks and exit. |

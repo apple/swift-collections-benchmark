@@ -84,13 +84,15 @@ benchmark.registerInputGenerator(for: [String].self) { size in
 
 Inputs are random, but shared between tasks within a run. Across separate runs (baseline vs. candidate) the shuffles differ. That's fine, because results use the minimum of many measurements. But it's one reason to collect several cycles.
 
+In newer versions, each task/size measurement rotates through a **pool of different inputs** instead of reusing a single one (`run --input-pool`, default `auto`: up to 512 inputs at small sizes, down to a single input from 256k up). Repeatedly processing the same input lets the processor's branch predictors memorize it: in tests on an M1 Pro, this made sorting and other code with data-dependent branches look ~1.3–1.7× faster at sizes between ~16 and ~4k. The flip side is that inputs are now warm rather than hot in the cache, which makes very cheap, branch-free loops (like summing an array) look up to ~1.8× slower at those sizes. Use `--input-pool 1` if you specifically want to measure the hot, memorized case, and never compare results collected with different input pool settings.
+
 ## `addSimple` vs. `add`
 
 `addSimple(title:input:) { input in ... }` times the entire closure. Use it when the whole closure *is* the operation being measured.
 
 `add(title:input:) { input in ... return { timer in ... } }` separates **setup** from **measurement**:
-- The outer closure runs once per size, untimed. Build the data structures here.
-- The returned closure (`(inout Timer) -> Void`) is the timed body. It is **called multiple times** on the same captured state (repetitions until `--iterations` and `--min-duration` are satisfied, and the minimum time is reported).
+- The outer closure runs untimed, once per input. Build the data structures here. (Newer versions call it once for each input in the input pool, up to 512 times per size, but stop preparing more instances once setup has taken `--min-duration`. So keep setup free of side effects, and don't rely on it running exactly once.)
+- The returned closure (`(inout Timer) -> Void`) is the timed body. It is **called multiple times** on the same captured state (repetitions until `--iterations` and `--min-duration` are satisfied, and the minimum time is reported). With an input pool, the instances prepared for different inputs take turns, but each one still keeps its own captured state across its repetitions.
 - Return `nil` from the outer closure to skip a size (for example, an unsupported size).
 
 ```swift
