@@ -42,6 +42,23 @@ extension Benchmark {
     /// first that reaches this value.)
     public var amortizedCutoff: Time?
 
+    /// The number of different inputs to rotate through while measuring a
+    /// task at a particular size, or nil to choose automatically based on
+    /// the size. (See `Benchmark._automaticInputPoolSize(for:)`.)
+    ///
+    /// Running a task over and over on the same input lets the processor's
+    /// branch predictors memorize it, which can make code with
+    /// data-dependent branches look much faster than it is.
+    public var inputPoolSize: Int?
+
+    /// Whether the command-line tool should run each cycle in a separate
+    /// process. (Only used by the command-line interface.)
+    internal var _isolateCycles = false
+
+    /// True in child processes that run a single cycle on behalf of a parent
+    /// running with `_isolateCycles`.
+    internal var _isCycleProcess = false
+
     /// The URL for the root of the source tree.
     ///
     /// If this is non-nil, then the source location of each task will be saved
@@ -71,6 +88,9 @@ extension Benchmark {
       self.minimumDuration = options.minimumDuration
       self.maximumDuration = options.maximumDuration
       self.amortizedCutoff = options.disableCutoff ? nil : options.amortizedCutoff
+      self.inputPoolSize = try Self._parseInputPoolSize(options.inputPool)
+      self._isolateCycles = options.isolateCycles
+      self._isCycleProcess = options.isCycleProcess
       if let sourceURL = options.sourceURL {
         self.sourceURL = sourceURL
       }
@@ -79,6 +99,17 @@ extension Benchmark {
 }
 
 extension Benchmark.Options {
+  /// Parses the value of the `--input-pool` option: "auto" (returning nil)
+  /// or a positive integer.
+  internal static func _parseInputPoolSize(_ string: String) throws -> Int? {
+    if string.lowercased() == "auto" { return nil }
+    guard let count = Int(string), count >= 1 else {
+      throw Benchmark.Error(
+        "--input-pool must be 'auto' or a positive integer, not '\(string)'")
+    }
+    return count
+  }
+
   public func resolveTasks(
     from benchmark: Benchmark
   ) throws -> [AnyTask] {
@@ -184,6 +215,34 @@ extension Benchmark.Options {
 
     @Option(help: "Disable amortized cutoff")
     public var disableCutoff = false
+
+    @Option(help: """
+      Number of different inputs to rotate through while measuring each \
+      task at each size (auto|<count>, default: auto). Repeatedly running a \
+      task on the same input lets the processor memorize it, which can make \
+      code with data-dependent branches look much faster than it is. In \
+      'auto' mode, small sizes use up to 512 inputs, and large sizes \
+      (256k and up) use a single input. Use '1' to always reuse a single \
+      input, as in previous versions.
+      """)
+    public var inputPool: String = "auto"
+
+    @Flag(
+      inversion: .prefixedNo,
+      help: """
+        Run each cycle in a separate process (default: on, where supported). \
+        Some sources of variation are fixed for the lifetime of a process \
+        (such as the random seed of hashed collections, memory layout, and \
+        timer calibration), so they only show up as differences between \
+        separate runs. Running each cycle in a new process makes them vary \
+        between cycles, where results comparisons can account for them.
+        """)
+    public var isolateCycles = true
+
+    /// Set in the child processes started by `--isolate-cycles`, each of
+    /// which runs a single cycle.
+    @Flag(name: .customLong("cycle-process"), help: .hidden)
+    var isCycleProcess = false
 
     @Option(help: "The base URL to project sources. This is used to set links to the source of each task in the generated results. (default: none)")
     var sourceURL: String?
