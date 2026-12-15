@@ -19,6 +19,28 @@ public struct Chart {
   public let links: [TaskID: URL]
   internal let _data: _SimpleOrderedDictionary<TaskID, Band<Curve<Measurement>>>
 
+  /// Which sizes a comparison found to have changed significantly, and a
+  /// caption explaining how this is shown. Parts of the curves (and their
+  /// bands) at sizes that
+  /// didn't change beyond the noise are drawn faded. Charts that don't compare
+  /// results leave this nil.
+  internal var _significance: _Significance? = nil
+
+  internal struct _Significance {
+    /// The sizes that were compared (i.e., measured in both results).
+    var compared: Set<Size>
+    /// The compared sizes whose change exceeded the noise.
+    var significant: Set<Size>
+    /// Text appended to the chart caption to explain the fading.
+    var caption: String
+
+    /// True if the curves should be faded at `size`. (Sizes that weren't
+    /// compared can't be judged, so they aren't faded.)
+    func isFaded(_ size: Size) -> Bool {
+      compared.contains(size) && !significant.contains(size)
+    }
+  }
+
   init(
     taskIDs: [TaskID],
     in results: BenchmarkResults,
@@ -102,7 +124,10 @@ extension Chart {
     var rect = g.bounds.inset(by: theme.margins)
 
     // Allocate space for the caption text.
-    let caption = options.captionText
+    var caption = options.captionText
+    if let significance = _significance {
+      caption += "; \(significance.caption)"
+    }
     if !caption.isEmpty {
       let metrics = renderer.measure(theme.axisLabels.font, caption)
       let division = rect.divided(
@@ -185,19 +210,28 @@ extension Chart {
     }
 
     g.addGroup(clippingRect: chartBounds) { g in
+      // For each curve, whether to fade it at each of its points.
+      let faded: [[Bool]] = _data.map { item in
+        item.value.center.points.map { _significance?.isFaded($0.size) ?? false }
+      }
       // Render bands.
       for (index, band) in bands.enumerated().reversed() {
-        g.addLines(band.top.points + band.bottom.points.reversed(),
-                   fill: theme._colorForBand(index: index, of: bands.count))
+        _addBand(
+          band.top.points + band.bottom.points.reversed(),
+          xs: band.center.points.map { $0.x },
+          faded: faded[index],
+          fill: theme._colorForBand(index: index, of: bands.count),
+          chartBounds: chartBounds,
+          in: &g)
       }
       // Render main curves.
       for (index, band) in bands.enumerated().reversed() {
         let theme = theme._themeForCurve(index: index, of: bands.count)
-        g.addLines(band.center.points, stroke: theme.stroke)
+        _addCurve(band.center.points, faded: faded[index], stroke: theme.stroke, in: &g)
       }
       // Render hairlines.
-      for band in bands.reversed() {
-        g.addLines(band.center.points, stroke: theme.hairlines)
+      for (index, band) in bands.enumerated().reversed() {
+        _addCurve(band.center.points, faded: faded[index], stroke: theme.hairlines, in: &g)
       }
     }
 
@@ -218,6 +252,117 @@ extension Chart {
     // Render chart border.
     g.addRect(chartBounds, stroke: theme.border)
     return g
+  }
+}
+
+extension Chart {
+  /// The opacity of curve segments at sizes that didn't change beyond the
+  /// noise.
+  internal static let _fadedAlpha: Double = 0.25
+
+  /// Splits the horizontal extent of the chart into runs that should be
+  /// faded or not, for a curve whose points have x coordinates `xs` (in
+  /// increasing order), with the corresponding elements of `faded` telling
+  /// whether to fade the curve around each point.
+  ///
+  /// Each point determines the appearance of the chart halfway to its
+  /// neighbors; the first and last points extend to `minX` and `maxX`.
+  internal static func _fadingRuns(
+    xs: [Double],
+    faded: [Bool],
+    minX: Double,
+    maxX: Double
+  ) -> [(faded: Bool, minX: Double, maxX: Double)] {
+    precondition(xs.count == faded.count)
+    var runs: [(faded: Bool, minX: Double, maxX: Double)] = []
+    for i in xs.indices {
+      let left = i == xs.startIndex ? minX : (xs[i - 1] + xs[i]) / 2
+      let right = i == xs.index(before: xs.endIndex) ? maxX : (xs[i] + xs[i + 1]) / 2
+      if runs.last?.faded == faded[i] {
+        runs[runs.count - 1].maxX = right
+      } else {
+        runs.append((faded[i], left, right))
+      }
+    }
+    return runs
+  }
+
+  /// Fill the band outlined by `polygon`, fading the parts around the points
+  /// of its center curve (with x coordinates `xs`) whose corresponding
+  /// `faded` element is true.
+  ///
+  /// The band's top and bottom curves don't necessarily have a point at every
+  /// size, so we can't split the polygon point by point. Instead, we draw it
+  /// once for each run of `_fadingRuns`, clipped to the run.
+  internal func _addBand(
+    _ polygon: [Point],
+    xs: [Double],
+    faded: [Bool],
+    fill: Color,
+    chartBounds: Rectangle,
+    in g: inout Graphics
+  ) {
+    guard faded.contains(true) else {
+      g.addLines(polygon, fill: fill)
+      return
+    }
+    let dimmed = fill.withAlphaFactor(Self._fadedAlpha)
+    let runs = Self._fadingRuns(
+      xs: xs, faded: faded, minX: chartBounds.minX, maxX: chartBounds.maxX)
+    for run in runs where run.maxX > run.minX {
+      let clip = Rectangle(
+        x: run.minX,
+        y: chartBounds.minY,
+        width: run.maxX - run.minX,
+        height: chartBounds.height)
+      g.addGroup(clippingRect: clip) { g in
+        g.addLines(polygon, fill: run.faded ? dimmed : fill)
+      }
+    }
+  }
+
+  /// Draw a curve through `points`, fading the parts around points whose
+  /// corresponding `faded` element is true.
+  ///
+  /// Each point determines the appearance of the curve halfway to its
+  /// neighbors, so an isolated significant (or insignificant) point is still
+  /// visible as such.
+  internal func _addCurve(
+    _ points: [Point],
+    faded: [Bool],
+    stroke: Stroke,
+    in g: inout Graphics
+  ) {
+    precondition(points.count == faded.count)
+    guard faded.contains(true) else {
+      g.addLines(points, stroke: stroke)
+      return
+    }
+    var dimmed = stroke
+    dimmed.color = stroke.color.withAlphaFactor(Self._fadedAlpha)
+
+    // Split the curve into runs of consecutive pieces with the same
+    // appearance. Where the appearance changes between two points, split the
+    // segment between them at its midpoint.
+    var runs: [(faded: Bool, points: [Point])] = []
+    for i in points.indices {
+      if i > points.startIndex, faded[i - 1] != faded[i] {
+        let a = points[i - 1], b = points[i]
+        let midpoint = Point(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        runs[runs.count - 1].points.append(midpoint)
+        runs.append((faded[i], [midpoint]))
+      } else if runs.isEmpty {
+        runs.append((faded[i], []))
+      }
+      runs[runs.count - 1].points.append(points[i])
+    }
+    // Draw the faded runs first, so that full-strength ones end up on top.
+    for run in runs where run.faded && run.points.count > 1 {
+      g.addLines(run.points, stroke: dimmed)
+    }
+    for run in runs where !run.faded && run.points.count > 1 {
+      g.addLines(run.points, stroke: stroke)
+    }
   }
 }
 

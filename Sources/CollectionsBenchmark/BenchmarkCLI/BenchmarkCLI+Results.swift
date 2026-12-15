@@ -19,6 +19,7 @@ extension _BenchmarkCLI {
         abstract: "Operations on benchmark results.",
         subcommands: [
           ListTasks.self,
+          Show.self,
           Compare.self,
           Merge.self,
           Delete.self,

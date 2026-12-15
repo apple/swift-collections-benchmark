@@ -264,6 +264,16 @@ public struct Timer {
   
   /// Measure the time it takes to execute `body`.
   ///
+  /// Call this from a task body to time only part of it, excluding setup
+  /// code. This changes how the task is timed: each run is timed
+  /// individually, in isolation from the code around it, and the calibrated
+  /// overhead of reading the clock is subtracted. By contrast, tasks that
+  /// don't call this are timed in batches of back-to-back runs, which can
+  /// overlap in the processor. So the two kinds of tasks can report slightly
+  /// different times for the same code; don't compare one with the other.
+  /// Nested measurements can't resolve durations below about 10ns, so keep
+  /// `body` long, e.g. by repeating a short operation many times inside it.
+  ///
   /// The clock reads are each preceded by a barrier that waits for all
   /// earlier instructions to complete. Without them, the processor could
   /// start executing `body` while untimed code before it is still running

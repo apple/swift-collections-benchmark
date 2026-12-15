@@ -87,10 +87,12 @@ To use this package in a SwiftPM project, add the following line to the dependen
 .package(url: "https://github.com/apple/swift-collections-benchmark", from: "0.0.4"),
 ```
 
+This package requires a Swift 6.2 or later toolchain.
+
 In the typical case, you'll want to set up a standalone executable target that is dedicated to benchmarking:
 
 ```swift
-// swift-tools-version:6.1
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
@@ -112,6 +114,19 @@ let package = Package(
   ]
 )
 ```
+
+## Using this package with coding assistants
+
+This repository includes a [Claude Code] plugin that teaches coding assistants how to use this package to verify performance changes: writing benchmark tasks, running interleaved before/after measurements against a baseline git revision, checking the noise floor, and interpreting the output of `results compare`. To install it, run these commands in Claude Code:
+
+```
+/plugin marketplace add apple/swift-collections-benchmark
+/plugin install swift-collections-benchmark@swift-collections-benchmark
+```
+
+Then ask the assistant something like "Did my change make `MyList.append` faster?"
+
+[Claude Code]: https://code.claude.com
 
 ## Contributing to this package
 

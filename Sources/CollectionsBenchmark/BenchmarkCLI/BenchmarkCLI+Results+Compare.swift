@@ -18,17 +18,39 @@ extension _BenchmarkCLI.Results {
     internal static var configuration: CommandConfiguration {
       CommandConfiguration(
         commandName: "compare",
-        abstract: "Compare the contents of two benchmark results files.")
+        abstract: "Compare the contents of two benchmark results files.",
+        discussion: """
+          The first file is treated as the baseline ("before"), and the \
+          second as the candidate ("after"). Tasks are compared using the \
+          minimum time measured at each size present in both files.
+
+          For each task, 'Overall' shows how much faster or slower the \
+          second file is, as the geometric mean of the speedup factors at \
+          each compared size. 'Faster at' \
+          and 'Slower at' show the number of sizes that got faster or slower, \
+          and the largest change at any single size. Tasks are listed in \
+          decreasing order of the magnitude of their overall change.
+
+          A size only counts as faster or slower if its change exceeds both \
+          '--size-cutoff' and the noise measured at that size. The noise is \
+          estimated from the spread of measurements across cycles in each \
+          file (the ratio of the median to the minimum), so it needs results \
+          with several cycles; at least 3, preferably 5. Changes within the \
+          noise are shown as such in per-size breakdowns. This can't account \
+          for noise that only shows up between separate runs, so an A/A \
+          comparison of two runs of the same build is still the best way to \
+          learn the noise floor.
+          """)
     }
 
     @Argument(
-      help: "Path to a benchmark results file.",
+      help: "Path to the baseline benchmark results file (\"before\").",
       completion: .file(),
       transform: { str in FilePath(str) })
     internal var first: FilePath
 
     @Argument(
-      help: "Path to another benchmark results file.",
+      help: "Path to the benchmark results file to compare against the baseline (\"after\").",
       completion: .file(),
       transform: { str in FilePath(str) })
     internal var second: FilePath
@@ -65,16 +87,70 @@ extension _BenchmarkCLI.Results {
     @OptionGroup
     internal var chartOptions: _BenchmarkCLI.Render.Options
 
-    @Option(help: "Don't generate charts for tasks where the difference is below this factor. (0 means no cutoff, default: 1.10")
+    @Option(help: "Don't generate charts for tasks whose overall change is below this factor, in either direction. (1.10 means 10%; 0 means no cutoff, default: 1.10)")
     var chartCutoff: Double = 1.10
 
-    @Option(help: "Don't list tasks where the difference is below this factor. (0 means no cutoff, default: 1.05")
+    @Option(help: "Don't list tasks whose overall change is below this factor, in either direction. (1.05 means 5%; 0 means no cutoff, default: 1.05)")
     var listCutoff: Double = 1.05
+
+    @Option(help: """
+      Don't count a size as faster or slower unless its change exceeds this \
+      factor, in either direction, as well as the noise measured across \
+      cycles at that size. (1.05 means 5%; 0 means no minimum, default: 1.05)
+      """)
+    var sizeCutoff: Double = 1.05
 
     @Option(
       parsing: .unconditional,
       help: "Maximum number of charts to generate (default: no limit)")
     var maxCharts: Int?
+
+    @Flag(help: """
+      Print a per-size breakdown for each listed task: the minimum time \
+      measured in each file, and how much faster or slower the second file is.
+      """)
+    var perSize = false
+
+    @Option(help: """
+      Format of the printed tables (text|csv, default: text). \
+      In 'csv' format, only one table is printed: the per-size breakdown \
+      if '--per-size' is given, otherwise the summary. Times are printed in \
+      seconds.
+      """)
+    var tableFormat: TableFormat = .text
+
+    @Option(help: """
+      When to color text output (auto|always|never, default: auto). \
+      In 'auto' mode, colors are only used when standard output is a \
+      terminal that supports them, and the NO_COLOR environment variable \
+      is not set.
+      """)
+    var color: ColorMode = .auto
+
+    @Flag(
+      inversion: .prefixedNo,
+      help: """
+        Print a text chart of the speedup at each size for each task that \
+        passes the chart cutoff. (default: on; never printed in 'csv' format)
+        """)
+    var textCharts = true
+
+    @Option(help: """
+      Width of text charts in characters, including axis labels \
+      (default: 76, at least 20)
+      """)
+    var textChartWidth: Int = 76
+
+    @Option(help: "Height of the plot area of text charts in lines (default: 12, at least 3)")
+    var textChartHeight: Int = 12
+
+    @Option(help: """
+      Characters to use in text output (unicode|ascii, default: unicode). \
+      In 'ascii' mode, factors are printed like '2x' instead of '2×', \
+      microseconds as 'us' instead of 'µs', and text charts only use ASCII \
+      characters. (Task names are printed as is.)
+      """)
+    var charset: TextCharset = .unicode
 
     func run() throws {
       let first = try BenchmarkResults.load(from: self.first)
@@ -85,6 +161,12 @@ extension _BenchmarkCLI.Results {
       }
       if chartLabels[0] == chartLabels[1] {
         throw Benchmark.Error("--chart-labels requires two different values")
+      }
+      if textChartWidth < 20 {
+        throw Benchmark.Error("--text-chart-width must be at least 20")
+      }
+      if textChartHeight < 3 {
+        throw Benchmark.Error("--text-chart-height must be at least 3")
       }
 
       // Get list of all known tasks.
@@ -118,7 +200,7 @@ extension _BenchmarkCLI.Results {
           missingSecond.append(afterID)
           continue
         }
-        guard let score = Score(before: before, after: after) else {
+        guard let score = Score(before: before, after: after, sizeCutoff: sizeCutoff) else {
           missingData.append(beforeID.title)
           continue
         }
@@ -147,13 +229,8 @@ extension _BenchmarkCLI.Results {
 
       common.sort(by: { $0.score > $1.score })
 
-      print("Tasks with difference scores larger than \(listCutoff):")
-      print("  \(Score.header) Name")
-      for item in common {
-        guard item.score.score > listCutoff else { break }
-        let mark = item.score.score > chartCutoff ? " (*)" : ""
-        print("  \(item.score) \(item.first.taskID.title)\(mark)")
-      }
+      warnAboutCycleCounts(common)
+      printTables(common)
 
       guard self.output != nil else { return }
 
@@ -174,10 +251,19 @@ extension _BenchmarkCLI.Results {
         results.add(before.withLabel(chartLabels[0]))
         results.add(after.withLabel(chartLabels[1]))
 
-        let chart = Chart(
+        var chart = Chart(
           taskIDs: results.alltaskIDs(),
           in: results,
           options: try chartOptions.chartOptions())
+        // Fade the parts of the curves that didn't change beyond the noise.
+        let comparisons = Score.comparisons(before, after, sizeCutoff: sizeCutoff)
+        let significant = Set(comparisons.filter { $0.isSignificant }.map { $0.size })
+        chart._significance = Chart._Significance(
+          compared: Set(comparisons.map { $0.size }),
+          significant: significant,
+          caption: significant.isEmpty
+            ? "no size changed beyond the noise"
+            : "faded: no change beyond the noise")
         let graphics = chart.draw(
           bounds: chartOptions._bounds,
           theme: theme,
@@ -186,9 +272,7 @@ extension _BenchmarkCLI.Results {
       }
 
       if multifile {
-        guard output._isDirectory else {
-          throw Benchmark.Error("Multifile output must be a directory: \(output)")
-        }
+        try output._createDirectoryIfNeeded()
         let dir = URL(output, isDirectory: true)
         for (i, (title, _, graphics)) in images.enumerated() {
           let data = try renderer.render(
@@ -199,7 +283,7 @@ extension _BenchmarkCLI.Results {
           let url = dir.appendingPathComponent(filename)
           try data.write(to: url, options: .atomic)
         }
-        print("\(images.count) image\(images.count == 1 ? "" : "s") generated in \(output).")
+        status("\(images.count) image\(images.count == 1 ? "" : "s") generated in \(output).")
       } else {
         guard format.supportsSinglefileRendering else {
           throw Benchmark.Error("Format '\(format)' does not support multiple charts in a single file")
@@ -210,20 +294,228 @@ extension _BenchmarkCLI.Results {
           style: .flat)
         for (title, score, graphics) in images {
           try doc.item(
-            title: "\(title) (score: \(score.typesetDescription))",
+            title: "\(title): \(score.typesetDescription())",
             graphics: graphics,
             collapsed: false)
         }
         for (score, a, _) in common.dropFirst(images.count) {
           guard score.score > listCutoff else { break }
           try doc.item(
-            title: "\(a.taskID.title) (score: \(score.typesetDescription))",
+            title: "\(a.taskID.title): \(score.typesetDescription())",
             graphics: nil,
             collapsed: false)
         }
         let url = URL(output, isDirectory: false)
         try doc.render().write(to: url)
-        print("\(images.count) images written to \(url.relativePath)")
+        status("\(images.count) image\(images.count == 1 ? "" : "s") written to \(url.relativePath)")
+      }
+    }
+
+    /// Print a status message. In CSV mode, these go to stderr, so that
+    /// stdout only contains the table.
+    func status(_ message: String) {
+      if tableFormat == .csv {
+        complain(message)
+      } else {
+        print(message)
+      }
+    }
+
+    typealias _Item = (score: Score, first: TaskResults, second: TaskResults)
+
+    func printTables(_ items: [_Item]) {
+      let listed = items.prefix(while: { $0.score.score > listCutoff })
+      switch tableFormat {
+      case .text:
+        print("Comparing \(self.first) (before) to \(self.second) (after).")
+        let threshold = listCutoff > 1
+          ? "by more than \(String(format: "%g", (listCutoff - 1) * 100))% overall"
+          : nil
+        guard !listed.isEmpty else {
+          print("No tasks changed \(threshold ?? "at all"). (Use --list-cutoff 0 to list all tasks.)")
+          return
+        }
+        if let threshold {
+          print("Tasks that changed \(threshold), largest change first:")
+        } else {
+          print("All tasks, largest change first:")
+        }
+        let charting = self.output != nil
+        var table = _TextTable([
+          .init("Overall", .left),
+          .init("Faster at", .left),
+          .init("Slower at", .left),
+          .init("Task", .left),
+        ])
+        var anyCharted = false
+        for (i, item) in listed.enumerated() {
+          let s = item.score
+          let charted = charting && s.score > chartCutoff && i < (maxCharts ?? Int.max)
+          anyCharted = anyCharted || charted
+          table.append([
+            s.overallDescription(charset),
+            s.fasterDescription(charset),
+            s.slowerDescription(charset),
+            item.first.taskID.title + (charted ? " (*)" : ""),
+          ], style: Self.style(forSpeedup: s.overall))
+        }
+        let colors = color.isEnabled()
+        print(table.render(.text, indent: "  ", colors: colors), terminator: "")
+        if anyCharted {
+          print("(*) Included in the generated charts.")
+        }
+        // Print a section for each task with a text chart and/or a per-size
+        // breakdown. Text charts follow the same cutoffs as graphical charts.
+        for (i, item) in listed.enumerated() {
+          let chart = textCharts
+            && item.score.score > chartCutoff
+            && i < (maxCharts ?? Int.max)
+          guard chart || perSize else { continue }
+          print()
+          print("\(item.first.taskID.title): \(item.score.typesetDescription(charset))")
+          if chart {
+            let points = Score.comparisons(
+              item.first, item.second, sizeCutoff: sizeCutoff
+            ).map {
+              _SpeedupTextChart.Point(
+                size: $0.size, speedup: $0.speedup, isSignificant: $0.isSignificant)
+            }
+            print("  Speedup at each size (above 1\(charset.times) means faster):")
+            print(
+              _SpeedupTextChart(
+                points: points, width: textChartWidth, height: textChartHeight)
+                .render(charset: charset, colors: colors, indent: "  "),
+              terminator: "")
+          }
+          if perSize {
+            if chart { print() }
+            print(
+              perSizeTable(item, format: .text)
+                .render(.text, indent: "  ", colors: colors),
+              terminator: "")
+          }
+        }
+      case .csv:
+        if perSize {
+          var table = _TextTable(
+            [.init("task", .left)] + perSizeTable(nil, format: .csv).columns)
+          for item in listed {
+            for row in perSizeTable(item, format: .csv).rows {
+              table.append([item.first.taskID.title] + row)
+            }
+          }
+          print(table.render(.csv), terminator: "")
+        } else {
+          var table = _TextTable([
+            .init("task", .left),
+            .init("score"),
+            .init("overall_speedup"),
+            .init("result"),
+            .init("sizes"),
+            .init("faster_sizes"),
+            .init("slower_sizes"),
+            .init("max_speedup"),
+            .init("max_slowdown"),
+          ])
+          for item in listed {
+            let s = item.score
+            table.append([
+              item.first.taskID.title,
+              tableFormat.cell(s.score),
+              tableFormat.cell(s.overall),
+              s.result,
+              "\(s.sizeCount)",
+              "\(s.fasterCount)",
+              "\(s.slowerCount)",
+              s.maxSpeedup.map { tableFormat.cell($0) } ?? "",
+              s.maxSlowdown.map { tableFormat.cell($0) } ?? "",
+            ])
+          }
+          print(table.render(.csv), terminator: "")
+        }
+      }
+    }
+
+    /// The per-size breakdown for a task. (Pass `nil` to get an empty table
+    /// with just the column headers.)
+    func perSizeTable(_ item: _Item?, format: TableFormat) -> _TextTable {
+      var table: _TextTable
+      switch format {
+      case .text:
+        table = _TextTable([
+          .init("Size"), .init("Before"), .init("After"), .init("Noise"),
+          .init("Change", .left),
+        ])
+      case .csv:
+        table = _TextTable([
+          .init("size"), .init("before"), .init("after"),
+          .init("speedup"), .init("threshold"), .init("result", .left),
+        ])
+      }
+      guard let item else { return table }
+      let comparisons = Score.comparisons(
+        item.first, item.second, sizeCutoff: sizeCutoff)
+      for c in comparisons {
+        switch format {
+        case .text:
+          let change = Self.changeDescription(forSpeedup: c.speedup, charset)
+          table.append([
+            "\(c.size.rawValue)",
+            format.cell(c.before, charset: charset),
+            format.cell(c.after, charset: charset),
+            String(format: "±%.1f%%", (c.threshold - 1) * 100),
+            c.isSignificant || c.speedup == 1 ? change : "\(change) (within noise)",
+          ], style: c.isSignificant ? Self.style(forSpeedup: c.speedup) : nil)
+        case .csv:
+          table.append([
+            "\(c.size.rawValue)",
+            format.cell(c.before),
+            format.cell(c.after),
+            format.cell(c.speedup),
+            format.cell(c.threshold),
+            c.isSignificant ? Self.result(forSpeedup: c.speedup) : "same",
+          ])
+        }
+      }
+      return table
+    }
+
+    /// Print warnings about measurements that don't have enough cycles to
+    /// estimate noise, or whose cycle counts differ a lot between the two
+    /// files. (Minimum times tend to decrease as more cycles are measured,
+    /// which biases comparisons in favor of the file with more cycles.)
+    func warnAboutCycleCounts(_ items: [_Item]) {
+      var firstCounts: [Int] = []
+      var secondCounts: [Int] = []
+      for item in items {
+        for (size, sample) in item.first {
+          let other = item.second[size]
+          guard sample.count > 0, other.count > 0 else { continue }
+          firstCounts.append(sample.count)
+          secondCounts.append(other.count)
+        }
+      }
+      guard !firstCounts.isEmpty else { return }
+      let minimumCycles = 3
+      for (path, counts) in [(self.first, firstCounts), (self.second, secondCounts)] {
+        let few = counts.filter { $0 < minimumCycles }.count
+        guard few > 0 else { continue }
+        complain("""
+          Note: \(few) of \(counts.count) compared measurements in \(path) \
+          have fewer than \(minimumCycles) cycles, which isn't enough to \
+          estimate noise. Changes at those sizes are only compared \
+          against --size-cutoff. (Use '--cycles 5' or more.)
+          """)
+      }
+      func median(_ values: [Int]) -> Int { values.sorted()[values.count / 2] }
+      let (a, b) = (median(firstCounts), median(secondCounts))
+      if Swift.max(a, b) >= 2 * Swift.min(a, b) {
+        complain("""
+          Note: The files have different numbers of cycles (typically \(a) \
+          vs. \(b)). Minimum times tend to decrease as more cycles are \
+          measured, which biases the comparison in favor of \
+          \(a > b ? self.first : self.second).
+          """)
       }
     }
 
@@ -234,67 +526,125 @@ extension _BenchmarkCLI.Results {
   }
 }
 
-extension Array where Element == Double {
-  fileprivate func _scaledAverage(count: Int) -> Double {
-    precondition(count >= self.count)
-    if isEmpty { return 1 }
-    let sum = sorted().reduce(into: 0, { $0 += $1 })
-    let extras = Double(count - self.count)
-    return (sum + extras) / Double(count)
-  }
-}
-
-extension String {
-  fileprivate func _rightPadded(_ count: Int) -> String {
-    if self.count >= count { return self }
-    return self + String(repeating: " ", count: count - self.count)
-  }
-}
 
 extension _BenchmarkCLI.Results.Compare {
-  struct Score: CustomStringConvertible, Comparable {
+  /// A summary of the differences between two sets of measurements of the
+  /// same task, based on the minimum time measured at each size.
+  struct Score: Comparable {
+    /// The magnitude of the overall change, regardless of its direction.
+    /// This is always at least 1; tasks are sorted and filtered by it.
     var score: Double = 0
 
+    /// The geometric mean of the speedup factors (before/after) across all
+    /// compared sizes. Values above 1 mean the second set of results is faster.
     var overall: Double = 0
-    var improvements: Double = 0
-    var regressions: Double = 0
 
-    var overallCount: Int = 0
-    var improvementCount: Int = 0
-    var regressionCount: Int = 0
+    /// The number of sizes that have measurements in both results.
+    var sizeCount: Int = 0
+    /// The number of sizes at which the second results are faster, by more
+    /// than the size cutoff and the measured noise.
+    var fasterCount: Int = 0
+    /// The number of sizes at which the second results are slower, by more
+    /// than the size cutoff and the measured noise.
+    var slowerCount: Int = 0
 
-    init?(before: TaskResults, after: TaskResults) {
-      var improvementFactors: [Double] = []
-      var regressionFactors: [Double] = []
-      for (size, before) in before {
-        let after = after[size]
-        guard let amin = before.minimum, let bmin = after.minimum else { continue }
-        guard amin.seconds > 0, bmin.seconds > 0 else { continue }
-        if amin < bmin {
-          regressionFactors.append(amin.seconds / bmin.seconds)
-        } else {
-          improvementFactors.append(amin.seconds / bmin.seconds)
+    /// The largest speedup factor (before/after) at any size that
+    /// significantly got faster.
+    var maxSpeedup: Double? = nil
+    /// The largest slowdown factor (after/before) at any size that
+    /// significantly got slower.
+    var maxSlowdown: Double? = nil
+
+    /// The comparison of two sets of measurements at a single size.
+    struct SizeComparison {
+      var size: Size
+      /// The minimum time measured in the first results.
+      var before: Time
+      /// The minimum time measured in the second results.
+      var after: Time
+      /// The speedup factor (before/after). Values above 1 mean the second
+      /// results are faster.
+      var speedup: Double
+      /// The smallest factor (≥ 1) by which the time must change, in either
+      /// direction, to count as faster or slower: the larger of the size
+      /// cutoff and the noise measured in both results.
+      var threshold: Double
+
+      /// True if the change exceeds the threshold.
+      var isSignificant: Bool {
+        Swift.max(speedup, 1 / speedup) > threshold
+      }
+    }
+
+    /// Estimates the noise of a sample of measurements (taken in separate
+    /// cycles) as the natural logarithm of the ratio of its median to its
+    /// minimum. This is zero if there is only a single measurement.
+    ///
+    /// Because comparisons use the minimum, the relevant noise is how far
+    /// the minimum may be from typical values. Comparing two runs of the
+    /// same build, the difference between their minimums at a given size was
+    /// within the sum of their noise estimates for over 90% of sizes.
+    static func noise(of sample: Sample) -> Double {
+      let times = sample.times
+      guard let min = times.first, min.seconds > 0 else { return 0 }
+      let c = times.count
+      let median = c % 2 == 1
+        ? times[c / 2].seconds
+        : (times[c / 2 - 1].seconds + times[c / 2].seconds) / 2
+      return Foundation.log(median / min.seconds)
+    }
+
+    /// Compares the minimum measured times at each size for which both
+    /// results have nonzero data.
+    static func comparisons(
+      _ before: TaskResults,
+      _ after: TaskResults,
+      sizeCutoff: Double
+    ) -> [SizeComparison] {
+      let cutoff = Foundation.log(Swift.max(sizeCutoff, 1))
+      var result: [SizeComparison] = []
+      for (size, b) in before {
+        let a = after[size]
+        guard let bmin = b.minimum, let amin = a.minimum else { continue }
+        guard bmin.seconds > 0, amin.seconds > 0 else { continue }
+        let noise = Self.noise(of: b) + Self.noise(of: a)
+        result.append(SizeComparison(
+          size: size,
+          before: bmin,
+          after: amin,
+          speedup: bmin.seconds / amin.seconds,
+          threshold: Foundation.exp(Swift.max(cutoff, noise))))
+      }
+      return result
+    }
+
+    init?(before: TaskResults, after: TaskResults, sizeCutoff: Double = 1.05) {
+      let comparisons = Self.comparisons(before, after, sizeCutoff: sizeCutoff)
+      guard !comparisons.isEmpty else { return nil }
+      let speedups = comparisons.map { $0.speedup }
+      sizeCount = speedups.count
+
+      // Use the geometric mean of the per-size ratios: unlike the arithmetic
+      // mean, it treats speedups and slowdowns symmetrically (a 2× speedup
+      // at one size and a 2× slowdown at another average out to 1×), and it
+      // isn't dominated by a few sizes with extreme changes.
+      // Sum the logarithms in sorted order to minimize rounding errors.
+      // (This includes changes within the noise at each size; averaging over
+      // many sizes reduces their effect.)
+      let logSum = speedups.map { Foundation.log($0) }.sorted().reduce(into: 0, { $0 += $1 })
+      overall = Foundation.exp(logSum / Double(sizeCount))
+      score = overall < 1 ? 1 / overall : overall
+
+      for comparison in comparisons where comparison.isSignificant {
+        let speedup = comparison.speedup
+        if speedup > 1 {
+          fasterCount += 1
+          maxSpeedup = Swift.max(maxSpeedup ?? 1, speedup)
+        } else if speedup < 1 {
+          slowerCount += 1
+          maxSlowdown = Swift.max(maxSlowdown ?? 1, 1 / speedup)
         }
       }
-      guard !improvementFactors.isEmpty || !regressionFactors.isEmpty else { return nil }
-      overallCount = improvementFactors.count + regressionFactors.count
-      improvementCount = improvementFactors.count
-      regressionCount = regressionFactors.count
-
-      overall = regressionFactors.sorted().reduce(into: 0, { $0 += $1 })
-      overall += improvementFactors.sorted().reduce(into: 0, { $0 += $1 })
-      overall /= Double(overallCount)
-
-      #if false // average of absolutes
-      score =
-        (improvementFactors + regressionFactors.map { 1 / $0 })
-        ._scaledAverage(count: overallCount)
-      #else
-      score = overall < 1 ? 1 / overall : overall
-      #endif
-
-      improvements = improvementFactors._scaledAverage(count: overallCount)
-      regressions = regressionFactors._scaledAverage(count: overallCount)
     }
 
     static func ==(left: Self, right: Self) -> Bool {
@@ -305,29 +655,65 @@ extension _BenchmarkCLI.Results.Compare {
       left.score < right.score
     }
 
-    static var header: String {
-      return "Score   Sum     Improvements Regressions "
-    }
-    var description: String {
-      //     "1.597   1.597   1.597(#33)   1.02(#2)    "
-      let scr = String(format: "%-#5.4g", self.score)._rightPadded(5).prefix(5)
-      let sum = String(format: "%-#5.4g", self.overall)._rightPadded(5).prefix(5)
-      let pos = String(format: "%-#5.4g(#%d)", self.improvements, self.improvementCount)._rightPadded(12)
-      let neg = String(format: "%-#5.4g(#%d)", self.regressions, self.regressionCount)._rightPadded(12)
-      return "\(scr)   \(sum)   \(pos) \(neg)"
+    /// "faster", "slower", or "same", describing the overall change.
+    var result: String {
+      _BenchmarkCLI.Results.Compare.result(forSpeedup: overall)
     }
 
-    var typesetDescription: String {
-      //     "1.597 (positive: 1.597 at 33 sizes, negative: 1.02 at 2 sizes)"
-      let scr = String(format: "%-.4g", self.score)
-      let sum = String(format: "%-.4g", self.overall)
-      let pos = String(format: "%-.4g", self.improvements)
-      let neg = String(format: "%-.4g", self.regressions)
+    /// A human-readable description of the overall change, such as
+    /// "2.50× faster" or "1.25× slower".
+    func overallDescription(_ charset: TextCharset = .unicode) -> String {
+      _BenchmarkCLI.Results.Compare.changeDescription(forSpeedup: overall, charset)
+    }
 
-      let improvements = "\(pos)(#\(self.improvementCount))"
-      let regressions = "\(neg)(#\(self.regressionCount))"
-      return "\(scr), overall: \(sum), improvements: \(improvements), regressions: \(regressions)"
+    /// For example, "44 of 67, up to 211×", or "none".
+    func fasterDescription(_ charset: TextCharset = .unicode) -> String {
+      guard let maxSpeedup else { return "none" }
+      return "\(fasterCount) of \(sizeCount), up to \(Self.factor(maxSpeedup, charset))"
+    }
+
+    /// For example, "23 of 67, up to 1.41×", or "none".
+    func slowerDescription(_ charset: TextCharset = .unicode) -> String {
+      guard let maxSlowdown else { return "none" }
+      return "\(slowerCount) of \(sizeCount), up to \(Self.factor(maxSlowdown, charset))"
+    }
+
+    /// A one-line summary, used as section headings in text output and as
+    /// chart titles in generated documents.
+    func typesetDescription(_ charset: TextCharset = .unicode) -> String {
+      let faster = maxSpeedup.map {
+        "faster at \(fasterCount) of \(sizeCount) sizes (up to \(Self.factor($0, charset)))"
+      } ?? "not faster at any size"
+      let slower = maxSlowdown.map {
+        "slower at \(slowerCount) of \(sizeCount) sizes (up to \(Self.factor($0, charset)))"
+      } ?? "not slower at any size"
+      return "\(overallDescription(charset)) overall; \(faster), \(slower)"
+    }
+
+    /// Format a ratio (≥ 1) with three significant digits, e.g. "1.25×",
+    /// "12.5×", "125×".
+    static func factor(_ value: Double, _ charset: TextCharset = .unicode) -> String {
+      let digits = value < 10 ? 2 : value < 100 ? 1 : 0
+      return String(format: "%.\(digits)f", value) + charset.times
     }
   }
-}
 
+  /// Green for speedups, red for slowdowns, no style if there was no change.
+  static func style(forSpeedup speedup: Double) -> _TextStyle? {
+    speedup > 1 ? .green : speedup < 1 ? .red : nil
+  }
+
+  static func result(forSpeedup speedup: Double) -> String {
+    speedup > 1 ? "faster" : speedup < 1 ? "slower" : "same"
+  }
+
+  /// For example, "2.50× faster", "1.25× slower", or "same".
+  static func changeDescription(
+    forSpeedup speedup: Double,
+    _ charset: TextCharset = .unicode
+  ) -> String {
+    if speedup > 1 { return "\(Score.factor(speedup, charset)) faster" }
+    if speedup < 1 { return "\(Score.factor(1 / speedup, charset)) slower" }
+    return "same"
+  }
+}
