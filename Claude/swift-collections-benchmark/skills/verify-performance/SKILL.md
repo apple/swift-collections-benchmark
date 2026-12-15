@@ -146,6 +146,7 @@ Watch for these:
 - **Too-good-to-be-true speedups** (for example 1000×, or constant time where linear time is expected): the compiler has likely optimized the work away in one build. Re-check the task for missing `blackHole`/`identity` (see the writing guide).
 - **Suspiciously slow results** (far slower than comparable standard library operations): generic code from another module that isn't `@inlinable` can't be specialized, so the benchmark measures unspecialized generic code. Check that both sides are specialized the same way (see the writing guide).
 - **The control tasks moved**: environmental noise. Re-run with more interleaved rounds before drawing conclusions.
+- **Unexpected scaling**: newer versions have `results complexity <file>`, which reports the apparent growth rate of each task's measured time (for example `O(n log n)`), or says why it can't judge one. Use it to confirm an algorithmic change (such as O(n²) becoming O(n)) or to catch work that was optimized away (O(1) where O(n) is expected). It measures the task as a whole, so a task doing n lookups is O(n) times the cost of one lookup. Cache effects make memory-bound work look worse than its theoretical complexity at large sizes, so report the result as measured, not as a proof. See the CLI reference for details.
 
 ### 8. Report
 
