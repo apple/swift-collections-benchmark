@@ -21,6 +21,7 @@ extension _BenchmarkCLI {
           ListTasks.self,
           Show.self,
           Compare.self,
+          Complexity.self,
           Merge.self,
           Delete.self,
         ])
