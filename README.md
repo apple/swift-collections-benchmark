@@ -65,6 +65,11 @@ And this is what you get:
 
 ![chart.png](Documentation/Assets/demo-chart.png)
 
+By default, `render` divides elapsed time by the input size, so the chart
+shows time per element. A linear-time operation can therefore look flat.
+To plot total elapsed time instead, run
+`swift run -c release benchmark render results chart.png --amortized false`.
+
 Today I learned that sorting 20 integers in an `Array` takes about as much time as looking at all items in a 20-member `Set`. Fascinating! 🤓
 
 ## Documentation
