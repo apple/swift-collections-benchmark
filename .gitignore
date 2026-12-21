@@ -3,6 +3,8 @@
 /Packages
 /*.xcodeproj
 xcuserdata/
+/.swiftpm/configuration/mirrors.json
+/.swiftpm/configuration/registries.json
 /Results
 /Documentation/Example/.build
 /Documentation/Example/Package.resolved
