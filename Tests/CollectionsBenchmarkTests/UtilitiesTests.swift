@@ -14,6 +14,18 @@ import XCTest
 @testable import CollectionsBenchmark
 
 final class UtilitiesTests: XCTestCase {
+  func testBenchmarkBatchSize() {
+    func batch(_ average: Double) -> Int {
+      CollectionsBenchmark.Task<Void>._batchSize(
+        remainingDuration: 1, averageDuration: average, limit: 100)
+    }
+    XCTAssertEqual(batch(0), 100)
+    XCTAssertEqual(batch(.leastNonzeroMagnitude), 100)
+    XCTAssertEqual(batch(0.001), 100)
+    XCTAssertEqual(batch(0.4), 3)
+    XCTAssertEqual(batch(2), 1)
+  }
+
   func testSanitizedPathComponent() {
     func check(
       _ input: String,

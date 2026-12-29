@@ -42,6 +42,18 @@ extension Task: CustomStringConvertible {
 }
 
 extension Task {
+  internal static func _batchSize(
+    remainingDuration: Double,
+    averageDuration: Double,
+    limit: Int
+  ) -> Int {
+    // The first measurement can finish within a single clock tick.
+    guard averageDuration > 0 else { return limit }
+    let estimate = (remainingDuration / averageDuration).rounded(.up)
+    guard estimate < Double(limit) else { return limit }
+    return max(1, Int(estimate))
+  }
+
   public func measure(
     size: Size,
     input: Input,
@@ -117,9 +129,10 @@ extension Task {
       if wallClockDuration < minDuration {
         let averageDuration = wallClockDuration.seconds / Double(iteration)
         let remainingDuration = minDuration.seconds - wallClockDuration.seconds
-        let remainingIterationEstimate =
-          Int((remainingDuration / averageDuration).rounded(.up))
-        batch = max(1, min(batchSize, remainingIterationEstimate))
+        batch = Self._batchSize(
+          remainingDuration: remainingDuration,
+          averageDuration: averageDuration,
+          limit: batchSize)
       } else if iteration < options.iterations {
         batch = max(1, min(batchSize, options.iterations - iteration))
       } else {
